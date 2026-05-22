@@ -1,6 +1,6 @@
 const HISTORY_KEY = "numerology.history.v1";
 const HISTORY_CAP = 50;
-const DEFAULT_API_BASE = "/api";
+const DEFAULT_API_BASE = new URL("api", document.currentScript?.src || new URL("./", location.href)).pathname;
 
 const GROUP_VARS = [
 	"g0", "g1", "g2", "g3", "g4", "g5", "g6", "g7",
