@@ -66,6 +66,61 @@ function stripNonDigits(s) {
 	return (s || "").replace(/\D+/g, "");
 }
 
+function buildShareUrl(input, target) {
+	const url = new URL(location.pathname, location.origin);
+	url.searchParams.set("target", target);
+	url.searchParams.set("digits", input);
+	return url.toString();
+}
+
+async function copyToClipboard(text) {
+	if (navigator.clipboard?.writeText) {
+		await navigator.clipboard.writeText(text);
+		return;
+	}
+	const ta = document.createElement("textarea");
+	ta.value = text;
+	ta.style.position = "fixed";
+	ta.style.opacity = "0";
+	document.body.appendChild(ta);
+	ta.select();
+	document.execCommand("copy");
+	document.body.removeChild(ta);
+}
+
+function flashButtonLabel(btn, label, revertTo, duration = 1500) {
+	if (btn._flashTimeout) clearTimeout(btn._flashTimeout);
+	btn.textContent = label;
+	btn._flashTimeout = setTimeout(() => { btn.textContent = revertTo; }, duration);
+}
+
+async function copyEquation(r, btn) {
+	try {
+		await copyToClipboard(`${r.expression} = ${r.value}`);
+		flashButtonLabel(btn, "COPIED!", "COPY");
+	} catch (_) {
+		flashButtonLabel(btn, "COPY FAILED", "COPY");
+	}
+}
+
+async function shareResult(r, btn) {
+	const url = buildShareUrl(r.input, r.target);
+	if (navigator.share) {
+		try {
+			await navigator.share({ title: "Numerology Proof", text: `${r.expression} = ${r.value}`, url });
+			return;
+		} catch (e) {
+			if (e && e.name === "AbortError") return;
+		}
+	}
+	try {
+		await copyToClipboard(url);
+		flashButtonLabel(btn, "LINK COPIED!", "SHARE");
+	} catch (_) {
+		flashButtonLabel(btn, "COPY FAILED", "SHARE");
+	}
+}
+
 async function callNumerology({ baseUrl, target, input }) {
 	const url = `${baseUrl.replace(/\/+$/, "")}/${encodeURIComponent(target)}/${encodeURIComponent(input)}?format=json`;
 	let res;
@@ -233,6 +288,12 @@ function renderResult() {
 	if (!aligned) {
 		card.appendChild(el("div", { class: "align-warn" }, "(digit alignment imperfect — coloring by position.)"));
 	}
+
+	const actionsRow = el("div", { class: "result-actions" },
+		el("button", { type: "button", class: "btn-action", onclick: (e) => copyEquation(r, e.currentTarget) }, "COPY"),
+		el("button", { type: "button", class: "btn-action", onclick: (e) => shareResult(r, e.currentTarget) }, "SHARE"),
+	);
+	card.appendChild(actionsRow);
 
 	slot.appendChild(card);
 }
@@ -404,7 +465,11 @@ function scheduleDolphin() {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-	$("#digits").value = defaultDateString();
+	const params = new URLSearchParams(location.search);
+	const hasShareParams = params.has("target") || params.has("digits");
+
+	$("#digits").value = params.has("digits") ? params.get("digits") : defaultDateString();
+	if (params.has("target")) $("#target").value = params.get("target");
 
 	renderBook();
 	renderVisitorCounter();
@@ -428,4 +493,9 @@ document.addEventListener("DOMContentLoaded", () => {
 		e.target.value = e.target.value.replace(/[^0-9-]/g, "");
 	});
 	$("#burn-evidence").addEventListener("click", (e) => { e.preventDefault(); clearHistory(); });
+
+	if (hasShareParams) {
+		startDolphinsOnce();
+		submit();
+	}
 });

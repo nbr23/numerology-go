@@ -500,6 +500,27 @@
   .btn-reveal:active{ border-style: inset; }
   .btn-reveal[disabled]{ opacity:.6; cursor: wait; }
 
+  .result-actions{
+    display:flex;
+    gap:10px;
+    justify-content:center;
+    flex-wrap:wrap;
+    margin-top:10px;
+  }
+  .btn-action{
+    font-family: var(--font-mono);
+    font-size: 12px;
+    font-weight: bold;
+    letter-spacing: .05em;
+    text-transform: uppercase;
+    color: #001a00;
+    background: linear-gradient(var(--yellow), #e0c200 60%, #a68a00);
+    border: 2px outset #ffe680;
+    padding: 5px 14px;
+    cursor: pointer;
+  }
+  .btn-action:active{ border-style: inset; }
+
   .result-headline{
     text-align:center;
     text-transform:uppercase;
