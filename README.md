@@ -12,7 +12,7 @@ go build && ./numerology
 
 ```bash
 curl localhost:8080/api/23/123456
-# 1*2*3*4+5-6
+# 12-35+46
 
 curl localhost:8080/api/23/2023
 # 0*2+23
@@ -24,19 +24,19 @@ curl localhost:8080/api/42/123456
 # Find expression equaling 42
 
 curl 'localhost:8080/api?target=23&digits=123456'
-# 1*2*3*4+5-6
+# 12-35+46
 
 curl 'localhost:8080/api?target=23'
 # Uses today's date (DDMMYYYY) as input
 
 curl 'localhost:8080/api/23/123456?format=json'
-# {"input":"123456","target":23,"expression":"1*2*3*4+5-6","result":23}
+# {"input":"123456","target":23,"expression":"12-35+46","result":23}
 
 curl 'localhost:8080/api/23/123456?format=text'
-# Using 123456 to reach 23: 1*2*3*4+5-6 = 23
+# 123456 is 12-35+46, which equals 23
 
 curl 'localhost:8080/api/23?format=text'
-# Today is 18/01/2026 and 0+0*1+1+2+2*6+8 = 23
+# Today is 18/01/2026 and 10-20-28+61 = 23
 
 curl 'localhost:8080/api/23?tz=Europe/Paris'
 # Uses today's date in Paris
@@ -69,7 +69,8 @@ Returns an expression that evaluates to the target using the provided digits. Bo
 - Non-digit characters in input are filtered out
 - Uses standard operator precedence (`*` `/` before `+` `-`)
 - Integer division only (non-divisible operations skipped)
-- Returns first valid expression found
+- Ranks answers by: numbers of at most 2 digits, then fewest operators, then `+` over `-` over `*` over `/`
+- Multi-digit numbers never start with `0`
 - At most 12 digits; the search is capped at 5 seconds
 - Returns 404 if no solution exists
 - Returns 400 if target is not a valid integer, input has more than 12 digits, or `tz` is not a known time zone
@@ -77,7 +78,9 @@ Returns an expression that evaluates to the target using the provided digits. Bo
 
 ## Algorithm
 
-1. Generate all permutations of input digits
-2. For each permutation, generate all groupings (partitions into multi-digit numbers)
-3. For each grouping, try all operator combinations (`+` `-` `*` `/`)
-4. Evaluate with standard precedence, return first expression equaling the target
+1. Find any expression: walk permutations of the digits, their groupings into numbers, and every
+   operator combination (`+` `-` `*` `/`), stopping at the first that equals the target
+2. Refine it: search again by increasing operator count with numbers capped at 2 digits, raising
+   the cap one digit at a time if nothing fits, and keep the best-ranked expression
+3. Refinement stops after a fixed amount of work, returning the best expression found so far, so
+   the same input always yields the same answer

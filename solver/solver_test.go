@@ -104,181 +104,56 @@ func TestPermutationCount(t *testing.T) {
 	}
 }
 
-func TestGenerateGroupings(t *testing.T) {
-	tests := []struct {
-		digits []int
-		want   [][]int
-	}{
-		{
-			[]int{1, 2, 3},
-			[][]int{
-				{1, 2, 3},
-				{1, 23},
-				{12, 3},
-				{123},
-			},
-		},
-		{
-			[]int{1, 2},
-			[][]int{
-				{1, 2},
-				{12},
-			},
-		},
-		{
-			[]int{1},
-			[][]int{
-				{1},
-			},
-		},
-	}
-
-	for _, tt := range tests {
-		var got [][]int
-		for g := range generateGroupings(tt.digits) {
-			got = append(got, g)
-		}
-		if len(got) != len(tt.want) {
-			t.Errorf("generateGroupings(%v): got %d groupings, want %d", tt.digits, len(got), len(tt.want))
-			continue
-		}
-		for i, g := range got {
-			if !reflect.DeepEqual(g, tt.want[i]) {
-				t.Errorf("generateGroupings(%v)[%d] = %v, want %v", tt.digits, i, g, tt.want[i])
-			}
-		}
-	}
-}
-
-func TestGenerateGroupingsCount(t *testing.T) {
-	tests := []struct {
-		n    int
-		want int
-	}{
-		{1, 1},
-		{2, 2},
-		{3, 4},
-		{4, 8},
-		{5, 16},
-		{6, 32},
-	}
-
-	for _, tt := range tests {
-		digits := make([]int, tt.n)
-		for i := range digits {
-			digits[i] = i + 1
-		}
-		count := 0
-		for range generateGroupings(digits) {
-			count++
-		}
-		if count != tt.want {
-			t.Errorf("generateGroupings with %d digits: got %d groupings, want %d", tt.n, count, tt.want)
-		}
-	}
-}
-
-func TestApplyOp(t *testing.T) {
-	tests := []struct {
-		a      int
-		op     rune
-		b      int
-		want   int
-		wantOk bool
-	}{
-		{2, '+', 3, 5, true},
-		{5, '-', 3, 2, true},
-		{4, '*', 3, 12, true},
-		{12, '/', 3, 4, true},
-		{10, '/', 0, 0, false},
-		{7, '/', 3, 0, false},
-		{0, '/', 5, 0, true},
-		{-6, '/', 2, -3, true},
-		{6, '/', -2, -3, true},
-		{5, '-', 10, -5, true},
-		{3, '*', -4, -12, true},
-	}
-
-	for _, tt := range tests {
-		got, ok := applyOp(tt.a, tt.op, tt.b)
-		if ok != tt.wantOk {
-			t.Errorf("applyOp(%d, %c, %d) ok = %v, want %v", tt.a, tt.op, tt.b, ok, tt.wantOk)
-		}
-		if ok && got != tt.want {
-			t.Errorf("applyOp(%d, %c, %d) = %d, want %d", tt.a, tt.op, tt.b, got, tt.want)
-		}
-	}
-}
-
-func TestEvalWithPrecedence(t *testing.T) {
+func TestEvaluate(t *testing.T) {
 	tests := []struct {
 		numbers []int
-		ops     []rune
+		ops     string
 		want    int
 		wantOk  bool
 	}{
-		{[]int{1, 2, 3}, []rune{'+', '+'}, 6, true},
-		{[]int{1, 2, 3}, []rune{'+', '*'}, 7, true},
-		{[]int{1, 2, 3}, []rune{'*', '+'}, 5, true},
-		{[]int{1, 2, 3}, []rune{'*', '*'}, 6, true},
-		{[]int{2, 3, 4}, []rune{'+', '*'}, 14, true},
-		{[]int{2, 3, 4}, []rune{'*', '+'}, 10, true},
-		{[]int{10, 2, 3}, []rune{'-', '*'}, 4, true},
-		{[]int{10, 2, 3}, []rune{'/', '-'}, 2, true},
-		{[]int{1, 2, 3, 4}, []rune{'+', '*', '-'}, 3, true},
-		{[]int{1, 2, 3, 4, 5, 6}, []rune{'*', '*', '*', '+', '-'}, 23, true},
-		{[]int{10, 0}, []rune{'/'}, 0, false},
-		{[]int{10, 3}, []rune{'/'}, 0, false},
+		{[]int{1, 2, 3}, "++", 6, true},
+		{[]int{1, 2, 3}, "+*", 7, true},
+		{[]int{1, 2, 3}, "*+", 5, true},
+		{[]int{1, 2, 3}, "**", 6, true},
+		{[]int{2, 3, 4}, "+*", 14, true},
+		{[]int{2, 3, 4}, "*+", 10, true},
+		{[]int{10, 2, 3}, "-*", 4, true},
+		{[]int{10, 2, 3}, "/-", 2, true},
+		{[]int{1, 2, 3, 4}, "+*-", 3, true},
+		{[]int{1, 2, 3, 4, 5, 6}, "***+-", 23, true},
+		{[]int{10, 0}, "/", 0, false},
+		{[]int{10, 3}, "/", 0, false},
+		{[]int{20, 6, 3, 2}, "-/*", 16, true},
+		{[]int{1, 12, 3, 2}, "-/*", -7, true},
 	}
 
 	for _, tt := range tests {
-		got, ok := evalWithPrecedence(tt.numbers, tt.ops)
+		got, ok := evaluate(tt.numbers, []byte(tt.ops))
 		if ok != tt.wantOk {
-			t.Errorf("evalWithPrecedence(%v, %v) ok = %v, want %v", tt.numbers, string(tt.ops), ok, tt.wantOk)
+			t.Errorf("evaluate(%v, %s) ok = %v, want %v", tt.numbers, tt.ops, ok, tt.wantOk)
 		}
 		if ok && got != tt.want {
-			t.Errorf("evalWithPrecedence(%v, %v) = %d, want %d", tt.numbers, string(tt.ops), got, tt.want)
+			t.Errorf("evaluate(%v, %s) = %d, want %d", tt.numbers, tt.ops, got, tt.want)
 		}
 	}
 }
 
-func TestBuildExprString(t *testing.T) {
+func TestCandidateString(t *testing.T) {
 	tests := []struct {
 		numbers []int
-		ops     []rune
+		ops     string
 		want    string
 	}{
-		{[]int{1, 2, 3}, []rune{'+', '-'}, "1+2-3"},
-		{[]int{10, 20}, []rune{'*'}, "10*20"},
-		{[]int{5}, []rune{}, "5"},
-		{[]int{1, 2, 3, 4}, []rune{'+', '*', '/'}, "1+2*3/4"},
+		{[]int{1, 2, 3}, "+-", "1+2-3"},
+		{[]int{10, 20}, "*", "10*20"},
+		{[]int{5}, "", "5"},
+		{[]int{1, 2, 3, 4}, "+*/", "1+2*3/4"},
 	}
 
 	for _, tt := range tests {
-		got := buildExprString(tt.numbers, tt.ops)
+		got := candidate{numbers: tt.numbers, ops: []byte(tt.ops)}.String()
 		if got != tt.want {
-			t.Errorf("buildExprString(%v, %v) = %s, want %s", tt.numbers, string(tt.ops), got, tt.want)
-		}
-	}
-}
-
-func TestSolveForGrouping(t *testing.T) {
-	tests := []struct {
-		numbers []int
-		target  int
-		wantOk  bool
-	}{
-		{[]int{23}, 23, true},
-		{[]int{20, 3}, 23, true},
-		{[]int{25, 2}, 23, true},
-		{[]int{99}, 23, false},
-		{[]int{1, 1}, 23, false},
-	}
-
-	for _, tt := range tests {
-		_, ok, _ := solveForGrouping(context.Background(), tt.numbers, tt.target)
-		if ok != tt.wantOk {
-			t.Errorf("solveForGrouping(%v, %d) ok = %v, want %v", tt.numbers, tt.target, ok, tt.wantOk)
+			t.Errorf("candidate{%v, %s}.String() = %s, want %s", tt.numbers, tt.ops, got, tt.want)
 		}
 	}
 }
@@ -357,13 +232,13 @@ func verifyExpression(expr string, target int) bool {
 	if len(ops) == 0 {
 		return nums[0] == target
 	}
-	result, ok := evalWithPrecedence(nums, ops)
+	result, ok := evaluate(nums, ops)
 	return ok && result == target
 }
 
-func parseExpression(expr string) ([]int, []rune) {
+func parseExpression(expr string) ([]int, []byte) {
 	var nums []int
-	var ops []rune
+	var ops []byte
 	currentNum := 0
 	hasNum := false
 
@@ -377,7 +252,7 @@ func parseExpression(expr string) ([]int, []rune) {
 				currentNum = 0
 				hasNum = false
 			}
-			ops = append(ops, c)
+			ops = append(ops, byte(c))
 		}
 	}
 	if hasNum {
@@ -430,8 +305,127 @@ func TestSolveHonorsDeadline(t *testing.T) {
 func TestSolveCancelledWithinSingleGrouping(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	numbers := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3}
-	if _, _, err := solveForGrouping(ctx, numbers, -999999999); !errors.Is(err, context.Canceled) {
-		t.Errorf("expected context.Canceled, got %v", err)
+	s := &search{
+		ctx:     ctx,
+		target:  -999999999,
+		numbers: []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3},
+		ops:     make([]byte, 0, 12),
+		opIdx:   make([]int, 12),
+	}
+	if s.tryOps() || !errors.Is(s.err, context.Canceled) {
+		t.Errorf("expected context.Canceled, got %v", s.err)
+	}
+}
+
+func TestSolvePrefersFewestOperators(t *testing.T) {
+	tests := []struct {
+		digits []int
+		target int
+		want   string
+	}{
+		{[]int{1, 2, 3, 4, 5, 6}, 23, "12-35+46"},
+		{[]int{3, 2}, 23, "23"},
+		{[]int{2, 0, 3}, 23, "0+23"},
+		{[]int{3, 1, 1, 2, 2, 0, 2, 6}, 23, "12-20-31+62"},
+		{[]int{1, 2, 3, 4}, 127, "123+4"},
+		{[]int{5, 0, 0, 1}, 501, "0+501"},
+		{[]int{1, 2, 3, 4}, 1234, "1234"},
+	}
+	for _, tt := range tests {
+		got, ok, err := Solve(context.Background(), tt.digits, tt.target)
+		if !ok || err != nil {
+			t.Fatalf("Solve(%v, %d): ok=%v err=%v", tt.digits, tt.target, ok, err)
+		}
+		if got != tt.want {
+			t.Errorf("Solve(%v, %d) = %s, want %s", tt.digits, tt.target, got, tt.want)
+		}
+	}
+}
+
+func TestSolveIsMinimalAndUsesEveryDigit(t *testing.T) {
+	inputs := [][]int{
+		{1, 6, 1, 2, 2, 0, 2, 6},
+		{0, 1, 0, 1, 2, 0, 2, 7},
+		{3, 1, 1, 2, 2, 0, 2, 6},
+		{2, 9, 0, 2, 2, 0, 2, 4},
+	}
+	for _, digits := range inputs {
+		got, ok, err := Solve(context.Background(), digits, 23)
+		if !ok || err != nil {
+			t.Fatalf("Solve(%v): ok=%v err=%v", digits, ok, err)
+		}
+		if !verifyExpression(got, 23) {
+			t.Errorf("Solve(%v) = %s does not evaluate to 23", digits, got)
+		}
+		if used := sortedDigits(got); !reflect.DeepEqual(used, sortedInts(digits)) {
+			t.Errorf("Solve(%v) = %s uses digits %v", digits, got, used)
+		}
+		nums, _ := parseExpression(got)
+		if fewer := bruteForceHasLevel(digits, 23, len(nums)-1); fewer {
+			t.Errorf("Solve(%v) = %s but a solution with fewer operators exists", digits, got)
+		}
+	}
+}
+
+func TestSolveNeverPrintsLeadingZeros(t *testing.T) {
+	got, ok, _ := Solve(context.Background(), []int{0, 2, 3}, 23)
+	if !ok {
+		t.Fatal("expected a solution")
+	}
+	if used := sortedDigits(got); !reflect.DeepEqual(used, []int{0, 2, 3}) {
+		t.Errorf("Solve([0 2 3]) = %s drops a digit", got)
+	}
+}
+
+func TestSolveIsDeterministic(t *testing.T) {
+	digits := []int{9, 8, 7, 6, 5, 4, 3, 2, 1, 0, 1, 2}
+	first, ok, _ := Solve(context.Background(), digits, 23)
+	if !ok {
+		t.Fatal("expected a solution")
+	}
+	for range 3 {
+		if got, _, _ := Solve(context.Background(), digits, 23); got != first {
+			t.Fatalf("Solve returned %s then %s", first, got)
+		}
+	}
+}
+
+func sortedDigits(expr string) []int {
+	var d []int
+	for _, c := range expr {
+		if c >= '0' && c <= '9' {
+			d = append(d, int(c-'0'))
+		}
+	}
+	sort.Ints(d)
+	return d
+}
+
+func sortedInts(in []int) []int {
+	out := append([]int(nil), in...)
+	sort.Ints(out)
+	return out
+}
+
+func bruteForceHasLevel(digits []int, target, maxOps int) bool {
+	perm := sortedInts(digits)
+	for {
+		for parts := 1; parts <= maxOps; parts++ {
+			s := &search{
+				ctx:      context.Background(),
+				target:   target,
+				maxGroup: refinedMaxGroup,
+				numbers:  make([]int, 0, len(digits)),
+				ops:      make([]byte, 0, len(digits)),
+				opIdx:    make([]int, len(digits)),
+			}
+			s.groupings(perm, parts)
+			if s.found {
+				return true
+			}
+		}
+		if !nextPermutation(perm) {
+			return false
+		}
 	}
 }
