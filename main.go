@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	_ "time/tzdata"
 
 	"numerology/solver"
 )
@@ -95,6 +96,12 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api"), "/")
 	query := r.URL.Query()
 
+	loc, err := parseLocation(query.Get("tz"))
+	if err != nil {
+		http.Error(w, "invalid tz", http.StatusBadRequest)
+		return
+	}
+
 	var target int
 	var input string
 	var userProvidedInput bool
@@ -115,7 +122,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			input = d
 			userProvidedInput = true
 		} else {
-			input = time.Now().Format("02012006")
+			input = time.Now().In(loc).Format("02012006")
 		}
 	} else {
 		parts := strings.Split(path, "/")
@@ -129,7 +136,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 			input = parts[1]
 			userProvidedInput = true
 		} else {
-			input = time.Now().Format("02012006")
+			input = time.Now().In(loc).Format("02012006")
 		}
 	}
 
@@ -157,7 +164,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeResponse(w, parseFormat(query.Get("format")), input, target, expression, userProvidedInput)
+	writeResponse(w, parseFormat(query.Get("format")), input, target, expression, userProvidedInput, loc)
 }
 
 func solve(ctx context.Context, digits []int, target int) (string, bool, error) {
@@ -185,11 +192,18 @@ func parseFormat(s string) outputFormat {
 	}
 }
 
-func writeResponse(w http.ResponseWriter, format outputFormat, input string, target int, expression string, userProvidedInput bool) {
+func parseLocation(name string) (*time.Location, error) {
+	if name == "" {
+		return time.Local, nil
+	}
+	return time.LoadLocation(name)
+}
+
+func writeResponse(w http.ResponseWriter, format outputFormat, input string, target int, expression string, userProvidedInput bool, loc *time.Location) {
 	if userProvidedInput {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
-		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", secondsUntilMidnight()))
+		w.Header().Set("Cache-Control", fmt.Sprintf("public, max-age=%d", secondsUntilMidnight(loc)))
 	}
 	switch format {
 	case formatJSON:
@@ -214,9 +228,9 @@ func writeResponse(w http.ResponseWriter, format outputFormat, input string, tar
 	}
 }
 
-func secondsUntilMidnight() int {
-	now := time.Now()
-	tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
+func secondsUntilMidnight(loc *time.Location) int {
+	now := time.Now().In(loc)
+	tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc)
 	return int(tomorrow.Sub(now).Seconds())
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -60,6 +61,10 @@ func TestHandler(t *testing.T) {
 		{"query string missing target", "/api", http.StatusNotFound, false},
 		{"too many digits", "/api/23/1234567890123", http.StatusBadRequest, false},
 		{"max digits accepted", "/api/12/111111111111", http.StatusOK, true},
+		{"tz with default date", "/api/23?tz=Europe/Paris", http.StatusOK, true},
+		{"tz query string", "/api?target=23&tz=America/Los_Angeles", http.StatusOK, true},
+		{"invalid tz", "/api/23?tz=Not/AZone", http.StatusBadRequest, false},
+		{"tz path traversal", "/api/23?tz=../../etc/passwd", http.StatusBadRequest, false},
 	}
 
 	for _, tt := range tests {
@@ -130,6 +135,45 @@ func TestHandlerDefaultDate(t *testing.T) {
 			t.Logf("No solution found for today's date: %s (path %s)", expectedDate, path)
 		} else if w.Code != http.StatusOK {
 			t.Errorf("handler(%s) unexpected status = %d", path, w.Code)
+		}
+	}
+}
+
+func TestHandlerTimezoneDate(t *testing.T) {
+	for _, tz := range []string{"Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("GET", "/api/23?format=json&tz="+tz, nil)
+		w := httptest.NewRecorder()
+
+		handler(w, req)
+
+		if w.Code == http.StatusNotFound {
+			continue
+		}
+		var resp jsonResponse
+		if err := json.NewDecoder(w.Body).Decode(&resp); err != nil {
+			t.Fatalf("tz=%s: %v", tz, err)
+		}
+		if want := time.Now().In(loc).Format("02012006"); resp.Input != want {
+			t.Errorf("tz=%s: input = %s, want %s", tz, resp.Input, want)
+		}
+	}
+}
+
+func TestSecondsUntilMidnight(t *testing.T) {
+	for _, tz := range []string{"UTC", "Pacific/Kiritimati", "Pacific/Pago_Pago"} {
+		loc, err := time.LoadLocation(tz)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := secondsUntilMidnight(loc)
+		now := time.Now().In(loc)
+		elapsed := now.Hour()*3600 + now.Minute()*60 + now.Second()
+		if diff := got - (86400 - elapsed); diff < -2 || diff > 2 {
+			t.Errorf("tz=%s: secondsUntilMidnight = %d, want ~%d", tz, got, 86400-elapsed)
 		}
 	}
 }
