@@ -65,6 +65,10 @@ func TestHandler(t *testing.T) {
 		{"tz query string", "/api?target=23&tz=America/Los_Angeles", http.StatusOK, true},
 		{"invalid tz", "/api/23?tz=Not/AZone", http.StatusBadRequest, false},
 		{"tz path traversal", "/api/23?tz=../../etc/passwd", http.StatusBadRequest, false},
+		{"extended solves what flat cannot", "/api/23/334?extended=1", http.StatusOK, true},
+		{"flat cannot solve", "/api/23/334", http.StatusNotFound, false},
+		{"extended false", "/api/23/334?extended=false", http.StatusNotFound, false},
+		{"invalid extended", "/api/23/334?extended=maybe", http.StatusBadRequest, false},
 	}
 
 	for _, tt := range tests {

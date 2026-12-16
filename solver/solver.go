@@ -2,6 +2,7 @@ package solver
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -16,28 +17,29 @@ const ctxCheckInterval = 4096
 // deterministic, which matters because responses are cached as immutable.
 const refineBudget = 20_000_000
 
+const unsolvedBudget = 40_000_000
+
 const refinedMaxGroup = 2
 
 const operators = "+-*/"
 
-type candidate struct {
-	numbers []int
-	ops     []byte
-}
+const extendedOperators = operators + "^"
 
-func (c candidate) String() string {
+var ErrSearchLimit = errors.New("search limit reached")
+
+func formatFlat(numbers []int, ops []byte) string {
 	var b strings.Builder
-	b.WriteString(strconv.Itoa(c.numbers[0]))
-	for i, op := range c.ops {
+	b.WriteString(strconv.Itoa(numbers[0]))
+	for i, op := range ops {
 		b.WriteByte(op)
-		b.WriteString(strconv.Itoa(c.numbers[i+1]))
+		b.WriteString(strconv.Itoa(numbers[i+1]))
 	}
 	return b.String()
 }
 
-func (c candidate) widest() int {
+func widestOf(numbers []int) int {
 	w := 0
-	for _, n := range c.numbers {
+	for _, n := range numbers {
 		w = max(w, len(strconv.Itoa(n)))
 	}
 	return w
@@ -45,6 +47,7 @@ func (c candidate) widest() int {
 
 type score struct {
 	ops     int
+	parens  int
 	nonPlus int
 	weight  int
 }
@@ -55,14 +58,21 @@ func scoreOf(ops []byte) score {
 		if op != '+' {
 			s.nonPlus++
 		}
-		s.weight += strings.IndexByte(operators, op)
+		s.weight += opWeight(op)
 	}
 	return s
+}
+
+func opWeight(op byte) int {
+	return strings.IndexByte(extendedOperators, op)
 }
 
 func (s score) less(o score) bool {
 	if s.ops != o.ops {
 		return s.ops < o.ops
+	}
+	if s.parens != o.parens {
+		return s.parens < o.parens
 	}
 	if s.nonPlus != o.nonPlus {
 		return s.nonPlus < o.nonPlus
@@ -71,21 +81,34 @@ func (s score) less(o score) bool {
 }
 
 type search struct {
-	ctx       context.Context
-	target    int
-	maxGroup  int
-	evals     int
-	stopped   bool
-	err       error
-	found     bool
-	best      candidate
-	bestScore score
-	numbers   []int
-	ops       []byte
-	opIdx     []int
+	ctx        context.Context
+	target     int
+	extended   bool
+	maxGroup   int
+	budget     int
+	evals      int
+	stopped    bool
+	err        error
+	found      bool
+	bestExpr   string
+	bestScore  score
+	bestWidest int
+	numbers    []int
+	ops        []byte
+	opIdx      []int
+	seen       map[string]struct{}
+	keyBuf     []byte
 }
 
 func Solve(ctx context.Context, digits []int, target int) (string, bool, error) {
+	return solve(ctx, digits, target, false)
+}
+
+func SolveExtended(ctx context.Context, digits []int, target int) (string, bool, error) {
+	return solve(ctx, digits, target, true)
+}
+
+func solve(ctx context.Context, digits []int, target int, extended bool) (string, bool, error) {
 	if len(digits) > MaxDigits {
 		return "", false, fmt.Errorf("too many digits: %d, max %d", len(digits), MaxDigits)
 	}
@@ -104,30 +127,51 @@ func Solve(ctx context.Context, digits []int, target int) (string, bool, error) 
 		opIdx:   make([]int, len(digits)),
 	}
 	s.scanLevel(sorted, 0)
-	if s.err != nil || !s.found {
+	if s.err != nil {
 		return "", false, s.err
 	}
-	s.refine(sorted)
-	return s.best.String(), true, nil
+	if s.found {
+		s.refine(sorted)
+	}
+	if extended {
+		s.extended = true
+		s.stopped = false
+		s.refine(sorted)
+	}
+	if s.found {
+		return s.bestExpr, true, nil
+	}
+	if s.stopped {
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		return "", false, ErrSearchLimit
+	}
+	return "", false, nil
 }
 
 func (s *search) refine(sorted []int) {
 	s.evals = 0
+	s.budget = refineBudget
+	if !s.found {
+		s.budget = unsolvedBudget
+	}
 	for s.maxGroup = refinedMaxGroup; s.maxGroup <= len(sorted); s.maxGroup++ {
 		s.refineWithinCap(sorted)
-		if s.stopped || s.best.widest() <= s.maxGroup {
+		if s.stopped || s.found && s.bestWidest <= s.maxGroup {
 			return
 		}
 	}
 }
 
 func (s *search) refineWithinCap(sorted []int) {
-	for parts := (len(sorted) + s.maxGroup - 1) / s.maxGroup; parts <= s.bestScore.ops+1; parts++ {
-		if s.bestScore.ops == parts-1 && s.bestScore.nonPlus == 0 {
+	for parts := (len(sorted) + s.maxGroup - 1) / s.maxGroup; parts <= len(sorted); parts++ {
+		if s.found && (parts > s.bestScore.ops+1 || s.bestScore.ops == parts-1 && s.bestScore.nonPlus == 0) {
 			return
 		}
+		s.seen = make(map[string]struct{})
 		s.scanLevel(sorted, parts)
-		if s.stopped || s.bestScore.ops == parts-1 {
+		if s.stopped || s.found && s.bestScore.ops == parts-1 {
 			return
 		}
 	}
@@ -148,6 +192,9 @@ func (s *search) scanLevel(sorted []int, parts int) {
 
 func (s *search) groupings(remaining []int, parts int) bool {
 	if len(remaining) == 0 {
+		if s.extended {
+			return s.tryTrees()
+		}
 		return s.tryOps()
 	}
 	if parts > 0 && s.maxGroup > 0 && len(remaining) > parts*s.maxGroup {
@@ -200,7 +247,7 @@ func (s *search) tryOps() bool {
 			return false
 		}
 		if val, ok := evaluate(s.numbers, s.ops); ok && val == s.target {
-			if s.record() {
+			if s.offer(scoreOf(s.ops), widestOf(s.numbers), func() string { return formatFlat(s.numbers, s.ops) }) {
 				return false
 			}
 		}
@@ -233,24 +280,21 @@ func (s *search) checkLimits() bool {
 		s.stopped = true
 		return false
 	}
-	if s.maxGroup > 0 && s.evals >= refineBudget {
+	if s.maxGroup > 0 && s.evals >= s.budget {
 		s.stopped = true
 		return false
 	}
 	return true
 }
 
-func (s *search) record() (done bool) {
-	sc := scoreOf(s.ops)
+func (s *search) offer(sc score, widest int, format func() string) (done bool) {
 	if s.found && !sc.less(s.bestScore) {
 		return false
 	}
 	s.found = true
 	s.bestScore = sc
-	s.best = candidate{
-		numbers: append([]int(nil), s.numbers...),
-		ops:     append([]byte(nil), s.ops...),
-	}
+	s.bestWidest = widest
+	s.bestExpr = format()
 	if s.maxGroup == 0 {
 		return true
 	}

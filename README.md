@@ -40,6 +40,9 @@ curl 'localhost:8080/api/23?format=text'
 
 curl 'localhost:8080/api/23?tz=Europe/Paris'
 # Uses today's date in Paris
+
+curl 'localhost:8080/api/23/334?extended=1'
+# 3^3-4
 ```
 
 ## Configuration
@@ -54,14 +57,15 @@ curl 'localhost:8080/api/23?tz=Europe/Paris'
 
 ## API
 
-### `GET /api/<target>/<input>?format=<format>&tz=<tz>`
-### `GET /api?target=<target>&digits=<input>&format=<format>&tz=<tz>`
+### `GET /api/<target>/<input>?format=<format>&tz=<tz>&extended=<bool>`
+### `GET /api?target=<target>&digits=<input>&format=<format>&tz=<tz>&extended=<bool>`
 
 Returns an expression that evaluates to the target using the provided digits. Both forms are equivalent — pick whichever is more convenient.
 
 - `target`: The number the expression should equal (required)
 - `input` / `digits`: Digits to use (optional, defaults to today's date as DDMMYYYY)
 - `tz`: IANA time zone for today's date (optional, defaults to the server's `TZ`); also sets when the cached answer expires
+- `extended`: Also allow parentheses and `^` (optional, defaults to `false`). Solves more inputs; the answer is never worse than without it
 - `format`: Output format (optional, defaults to `raw`)
   - `raw`: Expression only (e.g., `1+2*3+4+5+6`)
   - `json`: JSON object with input, target, expression, result
@@ -69,12 +73,14 @@ Returns an expression that evaluates to the target using the provided digits. Bo
 - Non-digit characters in input are filtered out
 - Uses standard operator precedence (`*` `/` before `+` `-`)
 - Integer division only (non-divisible operations skipped)
-- Ranks answers by: numbers of at most 2 digits, then fewest operators, then `+` over `-` over `*` over `/`
+- `^` is right-associative and binds tighter than `*` `/`; exponents must be non-negative and `0^0` is excluded
+- Intermediate values are limited to ±2^40
+- Ranks answers by: numbers of at most 2 digits, then fewest operators, then fewest parentheses, then `+` over `-` over `*` over `/` over `^`
 - Multi-digit numbers never start with `0`
 - At most 12 digits; the search is capped at 5 seconds
 - Returns 404 if no solution exists
 - Returns 400 if target is not a valid integer, input has more than 12 digits, or `tz` is not a known time zone
-- Returns 503 if the search times out
+- Returns 503 if the search times out, or if `extended` gives up before finding any answer
 
 ## Algorithm
 
@@ -82,5 +88,7 @@ Returns an expression that evaluates to the target using the provided digits. Bo
    operator combination (`+` `-` `*` `/`), stopping at the first that equals the target
 2. Refine it: search again by increasing operator count with numbers capped at 2 digits, raising
    the cap one digit at a time if nothing fits, and keep the best-ranked expression
-3. Refinement stops after a fixed amount of work, returning the best expression found so far, so
-   the same input always yields the same answer
+3. With `extended`, refine once more over expression trees: for each set of numbers, combine
+   every pair of disjoint subsets with every operator, which covers every parenthesization
+4. Each refinement stops after a fixed amount of work, returning the best expression found so far,
+   so the same input always yields the same answer

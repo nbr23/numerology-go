@@ -101,6 +101,11 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid tz", http.StatusBadRequest)
 		return
 	}
+	extended, err := parseExtended(query.Get("extended"))
+	if err != nil {
+		http.Error(w, "invalid extended", http.StatusBadRequest)
+		return
+	}
 
 	var target int
 	var input string
@@ -151,8 +156,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expression, found, err := solve(r.Context(), digits, target)
-	if errors.Is(err, context.DeadlineExceeded) {
+	expression, found, err := solve(r.Context(), digits, target, extended)
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, solver.ErrSearchLimit) {
 		http.Error(w, "search timed out", http.StatusServiceUnavailable)
 		return
 	}
@@ -167,7 +172,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	writeResponse(w, parseFormat(query.Get("format")), input, target, expression, userProvidedInput, loc)
 }
 
-func solve(ctx context.Context, digits []int, target int) (string, bool, error) {
+func solve(ctx context.Context, digits []int, target int, extended bool) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, solveTimeout)
 	defer cancel()
 
@@ -178,7 +183,17 @@ func solve(ctx context.Context, digits []int, target int) (string, bool, error) 
 		return "", false, ctx.Err()
 	}
 
+	if extended {
+		return solver.SolveExtended(ctx, digits, target)
+	}
 	return solver.Solve(ctx, digits, target)
+}
+
+func parseExtended(s string) (bool, error) {
+	if s == "" {
+		return false, nil
+	}
+	return strconv.ParseBool(s)
 }
 
 func parseFormat(s string) outputFormat {

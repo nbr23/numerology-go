@@ -138,7 +138,7 @@ func TestEvaluate(t *testing.T) {
 	}
 }
 
-func TestCandidateString(t *testing.T) {
+func TestFormatFlat(t *testing.T) {
 	tests := []struct {
 		numbers []int
 		ops     string
@@ -151,9 +151,9 @@ func TestCandidateString(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		got := candidate{numbers: tt.numbers, ops: []byte(tt.ops)}.String()
+		got := formatFlat(tt.numbers, []byte(tt.ops))
 		if got != tt.want {
-			t.Errorf("candidate{%v, %s}.String() = %s, want %s", tt.numbers, tt.ops, got, tt.want)
+			t.Errorf("formatFlat(%v, %s) = %s, want %s", tt.numbers, tt.ops, got, tt.want)
 		}
 	}
 }
