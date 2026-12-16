@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -57,6 +58,8 @@ func TestHandler(t *testing.T) {
 		{"query string invalid target", "/api?target=abc", http.StatusBadRequest, false},
 		{"query string impossible", "/api?target=23&digits=19", http.StatusNotFound, false},
 		{"query string missing target", "/api", http.StatusNotFound, false},
+		{"too many digits", "/api/23/1234567890123", http.StatusBadRequest, false},
+		{"max digits accepted", "/api/12/111111111111", http.StatusOK, true},
 	}
 
 	for _, tt := range tests {
@@ -144,4 +147,17 @@ func isValidExpression(expr string) bool {
 		}
 	}
 	return hasDigit
+}
+
+func TestHandlerTimeout(t *testing.T) {
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	req := httptest.NewRequest("GET", "/api/-999999999/12345678", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+
+	handler(w, req)
+
+	if w.Code != http.StatusServiceUnavailable {
+		t.Errorf("status = %d, want %d", w.Code, http.StatusServiceUnavailable)
+	}
 }

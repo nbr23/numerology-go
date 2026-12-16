@@ -36,7 +36,7 @@ curl 'localhost:8080/api/23/123456?format=text'
 # Using 123456 to reach 23: 1*2*3*4+5-6 = 23
 
 curl 'localhost:8080/api/23?format=text'
-# Today is 18012026 and 1+8+0+1+2+0+2+6+3 = 23
+# Today is 18/01/2026 and 0+0*1+1+2+2*6+8 = 23
 ```
 
 ## Configuration
@@ -65,8 +65,10 @@ Returns an expression that evaluates to the target using the provided digits. Bo
 - Uses standard operator precedence (`*` `/` before `+` `-`)
 - Integer division only (non-divisible operations skipped)
 - Returns first valid expression found
+- At most 12 digits; the search is capped at 5 seconds
 - Returns 404 if no solution exists
-- Returns 400 if target is not a valid integer
+- Returns 400 if target is not a valid integer or input has more than 12 digits
+- Returns 503 if the search times out
 
 ## Algorithm
 

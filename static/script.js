@@ -134,6 +134,7 @@ async function callNumerology({ baseUrl, target, input }) {
 		try { detail = await res.text(); } catch (_) { }
 		if (res.status === 404) throw new Error(`NO PROOF FOUND FOR THESE DIGITS. ${detail || ""}`.trim());
 		if (res.status === 400) throw new Error(`BAD REQUEST. ${detail || ""}`.trim());
+		if (res.status === 503) throw new Error("SEARCH TIMED OUT. TRY FEWER DIGITS.");
 		throw new Error(`UNEXPECTED STATUS ${res.status}. ${detail || ""}`.trim());
 	}
 	return await res.json();

@@ -1,12 +1,16 @@
 package main
 
 import (
+	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +28,10 @@ const (
 	formatJSON outputFormat = "json"
 	formatText outputFormat = "text"
 )
+
+const solveTimeout = 5 * time.Second
+
+var solveSlots = make(chan struct{}, runtime.GOMAXPROCS(0))
 
 type jsonResponse struct {
 	Input      string `json:"input"`
@@ -54,9 +62,15 @@ func main() {
 		http.Handle("/", http.FileServer(http.FS(staticRoot)))
 	}
 
-	addr := host + ":" + port
-	fmt.Printf("Listening on %s\n", addr)
-	http.ListenAndServe(addr, nil)
+	srv := &http.Server{
+		Addr:              host + ":" + port,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      solveTimeout + 5*time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	fmt.Printf("Listening on %s\n", srv.Addr)
+	log.Fatal(srv.ListenAndServe())
 }
 
 func withCORS(origin string, next http.Handler) http.Handler {
@@ -125,13 +139,39 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expression, found := solver.Solve(digits, target)
+	if len(digits) > solver.MaxDigits {
+		http.Error(w, fmt.Sprintf("too many digits (max %d)", solver.MaxDigits), http.StatusBadRequest)
+		return
+	}
+
+	expression, found, err := solve(r.Context(), digits, target)
+	if errors.Is(err, context.DeadlineExceeded) {
+		http.Error(w, "search timed out", http.StatusServiceUnavailable)
+		return
+	}
+	if err != nil {
+		return
+	}
 	if !found {
 		http.NotFound(w, r)
 		return
 	}
 
 	writeResponse(w, parseFormat(query.Get("format")), input, target, expression, userProvidedInput)
+}
+
+func solve(ctx context.Context, digits []int, target int) (string, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, solveTimeout)
+	defer cancel()
+
+	select {
+	case solveSlots <- struct{}{}:
+		defer func() { <-solveSlots }()
+	case <-ctx.Done():
+		return "", false, ctx.Err()
+	}
+
+	return solver.Solve(ctx, digits, target)
 }
 
 func parseFormat(s string) outputFormat {

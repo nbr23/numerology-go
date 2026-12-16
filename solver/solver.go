@@ -1,36 +1,43 @@
 package solver
 
 import (
+	"context"
 	"fmt"
+	"iter"
 	"sort"
 )
 
+const MaxDigits = 12
+
+const ctxCheckInterval = 4096
+
 var operators = []rune{'+', '-', '*', '/'}
 
-func Solve(digits []int, target int) (string, bool) {
-	sort.Ints(digits)
+func Solve(ctx context.Context, digits []int, target int) (string, bool, error) {
+	if len(digits) > MaxDigits {
+		return "", false, fmt.Errorf("too many digits: %d, max %d", len(digits), MaxDigits)
+	}
+	perm := make([]int, len(digits))
+	copy(perm, digits)
+	sort.Ints(perm)
 
-	return permuteAndSolve(digits, target)
+	return permuteAndSolve(ctx, perm, target)
 }
 
-func permuteAndSolve(digits []int, target int) (string, bool) {
-	n := len(digits)
-	if n == 0 {
-		return "", false
+func permuteAndSolve(ctx context.Context, perm []int, target int) (string, bool, error) {
+	if len(perm) == 0 {
+		return "", false, nil
 	}
-
-	perm := make([]int, n)
-	copy(perm, digits)
 
 	for {
-		if result, found := solveForPermutation(perm, target); found {
-			return result, true
+		result, found, err := solveForPermutation(ctx, perm, target)
+		if err != nil || found {
+			return result, found, err
 		}
 		if !nextPermutation(perm) {
-			break
+			return "", false, nil
 		}
 	}
-	return "", false
 }
 
 func nextPermutation(nums []int) bool {
@@ -57,36 +64,39 @@ func reverse(nums []int) {
 	}
 }
 
-func solveForPermutation(digits []int, target int) (string, bool) {
+func solveForPermutation(ctx context.Context, digits []int, target int) (string, bool, error) {
 	for grouping := range generateGroupings(digits) {
-		if result, found := solveForGrouping(grouping, target); found {
-			return result, true
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		result, found, err := solveForGrouping(ctx, grouping, target)
+		if err != nil || found {
+			return result, found, err
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
-func generateGroupings(digits []int) <-chan []int {
-	ch := make(chan []int)
-	go func() {
-		defer close(ch)
-		generateGroupingsRecursive(digits, []int{}, ch)
-	}()
-	return ch
+func generateGroupings(digits []int) iter.Seq[[]int] {
+	return func(yield func([]int) bool) {
+		generateGroupingsRecursive(digits, make([]int, 0, len(digits)), yield)
+	}
 }
 
-func generateGroupingsRecursive(remaining []int, current []int, ch chan<- []int) {
+func generateGroupingsRecursive(remaining []int, current []int, yield func([]int) bool) bool {
 	if len(remaining) == 0 {
 		result := make([]int, len(current))
 		copy(result, current)
-		ch <- result
-		return
+		return yield(result)
 	}
 
 	for prefixLen := 1; prefixLen <= len(remaining); prefixLen++ {
 		num := digitsToNumber(remaining[:prefixLen])
-		generateGroupingsRecursive(remaining[prefixLen:], append(current, num), ch)
+		if !generateGroupingsRecursive(remaining[prefixLen:], append(current, num), yield) {
+			return false
+		}
 	}
+	return true
 }
 
 func digitsToNumber(digits []int) int {
@@ -97,12 +107,12 @@ func digitsToNumber(digits []int) int {
 	return num
 }
 
-func solveForGrouping(numbers []int, target int) (string, bool) {
+func solveForGrouping(ctx context.Context, numbers []int, target int) (string, bool, error) {
 	if len(numbers) == 1 {
 		if numbers[0] == target {
-			return fmt.Sprintf("%d", numbers[0]), true
+			return fmt.Sprintf("%d", numbers[0]), true, nil
 		}
-		return "", false
+		return "", false, nil
 	}
 
 	numOps := len(numbers) - 1
@@ -112,6 +122,11 @@ func solveForGrouping(numbers []int, target int) (string, bool) {
 	}
 
 	for combo := 0; combo < totalCombos; combo++ {
+		if combo%ctxCheckInterval == ctxCheckInterval-1 {
+			if err := ctx.Err(); err != nil {
+				return "", false, err
+			}
+		}
 		ops := make([]rune, numOps)
 		c := combo
 		for i := 0; i < numOps; i++ {
@@ -121,10 +136,10 @@ func solveForGrouping(numbers []int, target int) (string, bool) {
 
 		val, ok := evalWithPrecedence(numbers, ops)
 		if ok && val == target {
-			return buildExprString(numbers, ops), true
+			return buildExprString(numbers, ops), true, nil
 		}
 	}
-	return "", false
+	return "", false, nil
 }
 
 func evalWithPrecedence(numbers []int, ops []rune) (int, bool) {

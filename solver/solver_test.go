@@ -1,9 +1,13 @@
 package solver
 
 import (
+	"context"
+	"errors"
 	"reflect"
+	"runtime"
 	"sort"
 	"testing"
+	"time"
 )
 
 func TestDigitsToNumber(t *testing.T) {
@@ -272,7 +276,7 @@ func TestSolveForGrouping(t *testing.T) {
 	}
 
 	for _, tt := range tests {
-		_, ok := solveForGrouping(tt.numbers, tt.target)
+		_, ok, _ := solveForGrouping(context.Background(), tt.numbers, tt.target)
 		if ok != tt.wantOk {
 			t.Errorf("solveForGrouping(%v, %d) ok = %v, want %v", tt.numbers, tt.target, ok, tt.wantOk)
 		}
@@ -298,7 +302,7 @@ func TestSolve(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result, ok := Solve(tt.digits, tt.target)
+			result, ok, _ := Solve(context.Background(), tt.digits, tt.target)
 			if ok != tt.wantOk {
 				t.Errorf("Solve(%v, %d) ok = %v, want %v", tt.digits, tt.target, ok, tt.wantOk)
 			}
@@ -313,19 +317,19 @@ func TestSolve(t *testing.T) {
 }
 
 func TestSolveEmptyInput(t *testing.T) {
-	_, ok := Solve([]int{}, 23)
+	_, ok, _ := Solve(context.Background(), []int{}, 23)
 	if ok {
 		t.Error("Solve with empty input should return false")
 	}
 }
 
 func TestSolveSingleDigit(t *testing.T) {
-	_, ok := Solve([]int{5}, 23)
+	_, ok, _ := Solve(context.Background(), []int{5}, 23)
 	if ok {
 		t.Error("Solve([5], 23) should return false")
 	}
 
-	result, ok := Solve([]int{2, 3}, 23)
+	result, ok, _ := Solve(context.Background(), []int{2, 3}, 23)
 	if !ok {
 		t.Error("Solve([2,3], 23) should find 23")
 	}
@@ -335,7 +339,7 @@ func TestSolveSingleDigit(t *testing.T) {
 }
 
 func TestSolveVerifyStandardPrecedence(t *testing.T) {
-	result, ok := Solve([]int{1, 2, 3, 4, 5, 6}, 23)
+	result, ok, _ := Solve(context.Background(), []int{1, 2, 3, 4, 5, 6}, 23)
 	if !ok {
 		t.Fatal("expected solution for 123456")
 	}
@@ -380,4 +384,54 @@ func parseExpression(expr string) ([]int, []rune) {
 		nums = append(nums, currentNum)
 	}
 	return nums, ops
+}
+
+func TestSolveDoesNotLeakGoroutines(t *testing.T) {
+	before := runtime.NumGoroutine()
+	for range 50 {
+		if _, ok, _ := Solve(context.Background(), []int{1, 2, 3, 4, 5, 6}, 23); !ok {
+			t.Fatal("expected solution for 123456")
+		}
+	}
+	if after := runtime.NumGoroutine(); after > before {
+		t.Errorf("goroutines grew from %d to %d", before, after)
+	}
+}
+
+func TestSolveDoesNotMutateInput(t *testing.T) {
+	digits := []int{3, 2, 0}
+	Solve(context.Background(), digits, 23)
+	if !reflect.DeepEqual(digits, []int{3, 2, 0}) {
+		t.Errorf("input mutated to %v", digits)
+	}
+}
+
+func TestSolveTooManyDigits(t *testing.T) {
+	digits := make([]int, MaxDigits+1)
+	if _, ok, err := Solve(context.Background(), digits, 0); ok || err == nil {
+		t.Errorf("expected error for %d digits, got ok=%v err=%v", len(digits), ok, err)
+	}
+}
+
+func TestSolveHonorsDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	start := time.Now()
+	_, ok, err := Solve(ctx, []int{1, 2, 3, 4, 5, 6, 7, 8}, -999999999)
+	if ok || !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("expected deadline exceeded, got ok=%v err=%v", ok, err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("solve returned after %v, expected prompt cancellation", elapsed)
+	}
+}
+
+func TestSolveCancelledWithinSingleGrouping(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	numbers := []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3}
+	if _, _, err := solveForGrouping(ctx, numbers, -999999999); !errors.Is(err, context.Canceled) {
+		t.Errorf("expected context.Canceled, got %v", err)
+	}
 }
