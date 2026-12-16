@@ -5,9 +5,62 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestFrontendMetadata(t *testing.T) {
+	const publicURL = "https://example.com/tools/numerology/"
+	const canonical = `<link rel="canonical" href="` + publicURL + `" />`
+	const ogURL = `<meta property="og:url" content="` + publicURL + `" />`
+	const ogImage = `<meta property="og:image" content="` + publicURL + `share.png" />`
+	const card = `<meta name="twitter:card" content="summary_large_image" />`
+
+	for _, base := range []string{"", publicURL, strings.TrimSuffix(publicURL, "/")} {
+		page, err := frontend(base)
+		if err != nil {
+			t.Fatalf("frontend(%q): %v", base, err)
+		}
+
+		for _, path := range []string{"/", "/?target=23&digits=123456"} {
+			w := httptest.NewRecorder()
+			page.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+			if w.Code != http.StatusOK {
+				t.Fatalf("frontend(%q) GET %s: status %d", base, path, w.Code)
+			}
+			body := w.Body.String()
+			for _, tag := range []string{`<meta name="description"`, `<meta property="og:title"`} {
+				if !strings.Contains(body, tag) {
+					t.Errorf("frontend(%q) GET %s: missing %s", base, path, tag)
+				}
+			}
+			for _, tag := range []string{canonical, ogURL, ogImage, card} {
+				if strings.Contains(body, tag) != (base != "") {
+					t.Errorf("frontend(%q) GET %s: unexpected presence of %s", base, path, tag)
+				}
+			}
+			if base == "" && (strings.Contains(body, `rel="canonical"`) || strings.Contains(body, `property="og:url"`) || strings.Contains(body, `property="og:image"`)) {
+				t.Errorf("frontend(%q) GET %s: URL-dependent metadata", base, path)
+			}
+		}
+	}
+}
+
+func TestFrontendRejectsInvalidPublicURL(t *testing.T) {
+	for _, base := range []string{
+		"/tools/numerology/",
+		"https:///tools/numerology/",
+		"ftp://example.com/",
+		"https://user@example.com/",
+		"https://example.com/?target=23",
+		"https://example.com/#proof",
+	} {
+		if _, err := frontend(base); err == nil {
+			t.Errorf("frontend(%q) accepted an invalid public URL", base)
+		}
+	}
+}
 
 func TestFilterDigits(t *testing.T) {
 	tests := []struct {

@@ -1,9 +1,25 @@
+{{- $title := "Numerology — Digit Proof Generator" -}}
+{{- $description := "Use the digits of a date or number to find an arithmetic expression that equals 23 or a target you choose." -}}
 <!doctype html>
-<html lang="en">
+<html lang="en" prefix="og: https://ogp.me/ns#">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width,initial-scale=1" />
-<title>Numerology — Digit Proof Generator</title>
+<title>{{ $title }}</title>
+<meta name="description" content="{{ $description }}" />
+<meta property="og:type" content="website" />
+<meta property="og:title" content="{{ $title }}" />
+<meta property="og:description" content="{{ $description }}" />
+{{- if .CanonicalURL }}
+<link rel="canonical" href="{{ .CanonicalURL }}" />
+<meta property="og:url" content="{{ .CanonicalURL }}" />
+<meta property="og:image" content="{{ .ImageURL }}" />
+<meta property="og:image:type" content="image/png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="Numerology digit proof generator. The digits 1 through 6 make 23: 12 minus 35 plus 46 equals 23." />
+<meta name="twitter:card" content="summary_large_image" />
+{{- end }}
 
 <style>
   :root{
@@ -353,6 +369,7 @@
     font-size: 17px;
     color: #222;
   }
+  .hero p{ margin: 8px 0 0; }
   .counter-row{
     display:flex; gap:8px; align-items:center; justify-content:center;
     flex-wrap:wrap;
@@ -791,6 +808,8 @@
   <div class="hero">
     <h1>NUMEROLOGY</h1>
     <div class="sub" lang="la">in numeris veritas</div>
+    <p>Turn the digits of a date or number into 23 or a target of your choice.
+      For example, 12 − 35 + 46 = 23.</p>
   </div>
 
   <div class="card form-card" role="region" aria-label="proof generator form">

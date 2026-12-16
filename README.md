@@ -60,6 +60,7 @@ curl 'localhost:8080/api/23/334?extended=1'
 | `CORS_ALLOWED_ORIGIN` | _(unset)_ | Value for `Access-Control-Allow-Origin`. Set to `*` to allow any origin, or a specific origin (e.g. `https://example.com`). When unset, no CORS headers are emitted. |
 | `TZ` | `UTC` | IANA time zone used for today's date when no digits and no `tz` parameter are given. |
 | `DISABLE_FRONTEND` | _(unset)_ | When set (any non-empty value), the embedded static frontend is not served and only `/api` is exposed. |
+| `PUBLIC_BASE_URL` | _(unset)_ | Absolute HTTP(S) frontend URL for the canonical link and social previews, including any mount path (e.g. `https://example.com/tools/numerology/`). |
 
 ## API
 

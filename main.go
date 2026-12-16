@@ -1,14 +1,17 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html/template"
 	"io/fs"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"runtime"
 	"strconv"
@@ -56,11 +59,11 @@ func main() {
 	http.Handle("/api/", withCORS(corsOrigin, http.HandlerFunc(handler)))
 
 	if os.Getenv("DISABLE_FRONTEND") == "" {
-		staticRoot, err := fs.Sub(staticFS, "static")
+		page, err := frontend(os.Getenv("PUBLIC_BASE_URL"))
 		if err != nil {
-			panic(err)
+			log.Fatal(err)
 		}
-		http.Handle("/", http.FileServer(http.FS(staticRoot)))
+		http.Handle("/", page)
 	}
 
 	srv := &http.Server{
@@ -72,6 +75,45 @@ func main() {
 	}
 	fmt.Printf("Listening on %s\n", srv.Addr)
 	log.Fatal(srv.ListenAndServe())
+}
+
+func frontend(publicBaseURL string) (http.Handler, error) {
+	data := struct {
+		CanonicalURL string
+		ImageURL     string
+	}{}
+	if publicBaseURL != "" {
+		base, err := url.Parse(publicBaseURL)
+		if err != nil || base.Hostname() == "" ||
+			(base.Scheme != "https" && base.Scheme != "http") ||
+			base.User != nil || base.ForceQuery || base.RawQuery != "" || strings.Contains(publicBaseURL, "#") {
+			return nil, errors.New("PUBLIC_BASE_URL must be an absolute HTTP(S) URL without credentials, a query, or a fragment")
+		}
+		data.CanonicalURL = strings.TrimSuffix(base.String(), "/") + "/"
+		data.ImageURL = data.CanonicalURL + "share.png"
+	}
+
+	staticRoot, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	index, err := template.ParseFS(staticRoot, "index.html")
+	if err != nil {
+		return nil, err
+	}
+	var page bytes.Buffer
+	if err := index.Execute(&page, data); err != nil {
+		return nil, err
+	}
+
+	files := http.FileServer(http.FS(staticRoot))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/" {
+			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(page.Bytes()))
+			return
+		}
+		files.ServeHTTP(w, r)
+	}), nil
 }
 
 func withCORS(origin string, next http.Handler) http.Handler {
