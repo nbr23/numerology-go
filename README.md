@@ -10,6 +10,12 @@ go build && ./numerology
 # API at http://localhost:8080/api
 ```
 
+Or in Docker, on the same port:
+
+```bash
+docker compose up --build
+```
+
 ```bash
 curl localhost:8080/api/23/123456
 # 12-35+46

@@ -1,0 +1,6 @@
+services:
+  numerology:
+    build: .
+    image: numerology-go:local
+    ports:
+      - "8080:8080"
