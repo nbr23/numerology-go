@@ -14,12 +14,14 @@ RUN go test ./...
 
 FROM src AS builder
 
-RUN GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -o numerology-${TARGETOS}-${TARGETARCH}
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o numerology-${TARGETOS}-${TARGETARCH}
 
-FROM --platform=${TARGETOS}/${TARGETARCH} golang:1-alpine
+FROM scratch
 ARG TARGETARCH
 ARG TARGETOS
 
 COPY --from=builder /build/numerology-${TARGETOS}-${TARGETARCH} /app/numerology
 
-CMD ["/app/numerology"]
+USER 65534:65534
+EXPOSE 8080
+ENTRYPOINT ["/app/numerology"]
