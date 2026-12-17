@@ -295,6 +295,29 @@
     top: 0;
     user-select: none;
     will-change: transform;
+    pointer-events: auto;
+    cursor: crosshair;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .dolphin canvas{ display:block; }
+  .laser, .laser-flare{
+    position: absolute;
+    pointer-events: none;
+  }
+  .laser{
+    width: 150vmax;
+    transform-origin: left center;
+    background: linear-gradient(#ff0000, #fff 35% 65%, #ff0000);
+    box-shadow: 0 0 6px 2px rgba(255,0,0,.8), 0 0 16px 4px rgba(255,0,255,.35);
+  }
+  .laser-flare{
+    border-radius: 50%;
+    background: radial-gradient(#fff 15%, #ff0000 40%, transparent 70%);
+  }
+  .explosion{
+    position: absolute;
+    image-rendering: pixelated;
+    pointer-events: none;
   }
 
   @keyframes twinkle-a{

@@ -535,41 +535,191 @@ function renderVisitorCounter() {
 
 function rand(min, max) { return min + Math.random() * (max - min); }
 
+const DOLPHIN_ROWS = [
+	"............kkkk",
+	".............kaakk",
+	"..............kabckkkkkkk",
+	".............kkacccwaaaakk",
+	"...........kkawwwwwaaaaaaakk",
+	".........kkawwaaaaaaaabbbbbak",
+	"........kawaaaaaabbbbbbbebbak",
+	".......kaaaaabbbbbbbbbbbbbbbackkk",
+	"......kaabbbbbbcccbbccwwccccaaaaak",
+	".....kabbcccccbbcccwwwwwwwwwwwwwk",
+	"....kabcccwwkcbbckwwwwwwkkkkkkkk",
+	"....kbcwwkk.kcbckkkkkkkk",
+	"...kbcwkk..kcbck",
+	"...kbwk...kccck",
+	"..kcbk....kkkk",
+	"..kbck",
+	".kbbakk",
+	"kabkbbakk",
+	"kbk.kkbbak",
+	"kk....kkkk"
+];
+const DOLPHIN_EYE_ROW = DOLPHIN_ROWS.findIndex(row => row.includes("e"));
+const DOLPHIN_EYE_COL = DOLPHIN_ROWS[DOLPHIN_EYE_ROW].indexOf("e");
+const DOLPHIN_PALETTE = { k: "#030944", e: "#030944", c: "#3155ac", b: "#4c91dc", a: "#91deff", w: "#e0ffff" };
+const BLAST_COLORS = ["#ffffff", "#fff6a8", "#ffe000", "#ff9a00", "#ff4a00", "#c80000", "#600000"];
+const BLAST_RADIUS = 16;
+const BLAST_SIZE = 128;
+const BLAST_FRAMES = 18;
+const liveDolphins = new Set();
+
 function dolphinSprite(scale) {
-	const rows = [
-		"............kkkk",
-		".............kaakk",
-		"..............kabckkkkkkk",
-		".............kkacccwaaaakk",
-		"...........kkawwwwwaaaaaaakk",
-		".........kkawwaaaaaaaabbbbbak",
-		"........kawaaaaaabbbbbbbkbbak",
-		".......kaaaaabbbbbbbbbbbbbbbackkk",
-		"......kaabbbbbbcccbbccwwccccaaaaak",
-		".....kabbcccccbbcccwwwwwwwwwwwwwk",
-		"....kabcccwwkcbbckwwwwwwkkkkkkkk",
-		"....kbcwwkk.kcbckkkkkkkk",
-		"...kbcwkk..kcbck",
-		"...kbwk...kccck",
-		"..kcbk....kkkk",
-		"..kbck",
-		".kbbakk",
-		"kabkbbakk",
-		"kbk.kkbbak",
-		"kk....kkkk"
-	];
-	const palette = { k: "#030944", c: "#3155ac", b: "#4c91dc", a: "#91deff", w: "#e0ffff" };
 	const canvas = document.createElement("canvas");
-	canvas.className = "dolphin";
-	canvas.width = Math.max(...rows.map(row => row.length)) * scale;
-	canvas.height = rows.length * scale;
+	canvas.width = Math.max(...DOLPHIN_ROWS.map(row => row.length)) * scale;
+	canvas.height = DOLPHIN_ROWS.length * scale;
 	const ctx = canvas.getContext("2d");
-	rows.forEach((row, y) => [...row].forEach((pixel, x) => {
+	DOLPHIN_ROWS.forEach((row, y) => [...row].forEach((pixel, x) => {
 		if (pixel === ".") return;
-		ctx.fillStyle = palette[pixel];
+		ctx.fillStyle = DOLPHIN_PALETTE[pixel];
 		ctx.fillRect(x * scale, y * scale, scale, scale);
 	}));
 	return canvas;
+}
+
+function dolphinMatrix(node) {
+	const cx = node.offsetWidth / 2;
+	const cy = node.offsetHeight / 2;
+	return new DOMMatrix().translate(cx, cy).multiply(new DOMMatrix(getComputedStyle(node).transform)).translate(-cx, -cy);
+}
+
+function clipToBox(a, b, width, height) {
+	let enter = 0;
+	let exit = 1;
+	const dx = b.x - a.x;
+	const dy = b.y - a.y;
+	for (const [p, q] of [[-dx, a.x], [dx, width - a.x], [-dy, a.y], [dy, height - a.y]]) {
+		if (p === 0) {
+			if (q < 0) return null;
+			continue;
+		}
+		const t = q / p;
+		if (p < 0) enter = Math.max(enter, t);
+		else exit = Math.min(exit, t);
+		if (enter > exit) return null;
+	}
+	return [enter, exit];
+}
+
+function beamHits(target, from, to) {
+	const { node, scale } = target;
+	const inverse = dolphinMatrix(node).inverse();
+	const a = inverse.transformPoint(from);
+	const b = inverse.transformPoint(to);
+	const span = clipToBox(a, b, node.offsetWidth, node.offsetHeight);
+	if (!span) return false;
+	const step = scale / 2 / Math.hypot(b.x - a.x, b.y - a.y);
+	for (let t = span[0]; t <= span[1]; t += step) {
+		const row = DOLPHIN_ROWS[Math.floor((a.y + (b.y - a.y) * t) / scale)];
+		const pixel = row?.[Math.floor((a.x + (b.x - a.x) * t) / scale)];
+		if (pixel && pixel !== ".") return true;
+	}
+	return false;
+}
+
+function drawBlast(ctx, frame, debris) {
+	const heat = frame / BLAST_FRAMES;
+	const radius = BLAST_RADIUS * Math.min(1, (frame + 2) / 4);
+	const mid = BLAST_SIZE / 2;
+	ctx.clearRect(0, 0, BLAST_SIZE, BLAST_SIZE);
+	for (let y = -BLAST_RADIUS; y < BLAST_RADIUS; y += 2) {
+		for (let x = -BLAST_RADIUS; x < BLAST_RADIUS; x += 2) {
+			const reach = Math.hypot(x + 1, y + 1) / radius;
+			if (reach > rand(.7, 1) || reach < heat * 1.4 - .3 || Math.random() < heat * .7) continue;
+			const color = BLAST_COLORS[Math.floor(reach * 2.5 + heat * 5 + Math.random())];
+			if (!color) continue;
+			ctx.fillStyle = color;
+			ctx.fillRect(mid + x, mid + y, 2, 2);
+		}
+	}
+	for (const bit of debris) {
+		if (frame > bit.life) continue;
+		bit.x += bit.vx;
+		bit.y += bit.vy;
+		bit.vx *= .9;
+		bit.vy *= .9;
+		ctx.fillStyle = frame < 3 ? BLAST_COLORS[frame + 1] : bit.color;
+		ctx.fillRect(Math.round(bit.x), Math.round(bit.y), 1, 1);
+	}
+}
+
+function explode(target) {
+	const { node, scale } = target;
+	const host = node.parentNode;
+	const matrix = dolphinMatrix(node);
+	const center = matrix.transformPoint({ x: node.offsetWidth / 2, y: node.offsetHeight / 2 });
+	const debris = [];
+	DOLPHIN_ROWS.forEach((row, y) => [...row].forEach((pixel, x) => {
+		if (pixel === ".") return;
+		const at = matrix.transformPoint({ x: (x + .5) * scale, y: (y + .5) * scale });
+		const dx = (at.x - center.x) / scale;
+		const dy = (at.y - center.y) / scale;
+		const speed = rand(1, 4) / (Math.hypot(dx, dy) || 1);
+		debris.push({
+			x: BLAST_SIZE / 2 + dx, y: BLAST_SIZE / 2 + dy,
+			vx: dx * speed + rand(-.5, .5), vy: dy * speed + rand(-.5, .5),
+			color: DOLPHIN_PALETTE[pixel], life: rand(6, BLAST_FRAMES)
+		});
+	}));
+	liveDolphins.delete(target);
+	target.animation.cancel();
+	node.remove();
+	const side = BLAST_SIZE * scale;
+	const canvas = el("canvas", { class: "explosion", width: BLAST_SIZE, height: BLAST_SIZE, style: {
+		left: `${center.x - side / 2}px`, top: `${center.y - side / 2}px`, width: `${side}px`, height: `${side}px`
+	} });
+	host.appendChild(canvas);
+	const ctx = canvas.getContext("2d");
+	let frame = 0;
+	const tick = () => {
+		if (frame === BLAST_FRAMES) {
+			clearInterval(timer);
+			canvas.remove();
+			return;
+		}
+		drawBlast(ctx, frame++, debris);
+	};
+	const timer = setInterval(tick, 70);
+	tick();
+}
+
+function fireLaser(shooter) {
+	const { node, scale } = shooter;
+	const x = (DOLPHIN_EYE_COL + .5) * scale;
+	const y = (DOLPHIN_EYE_ROW + .5) * scale;
+	const flareSize = 8 * scale;
+	const beam = el("span", { class: "laser", style: { left: `${x}px`, top: `${y - scale}px`, height: `${2 * scale}px` } });
+	const flare = el("span", { class: "laser-flare", style: {
+		left: `${x - flareSize / 2}px`, top: `${y - flareSize / 2}px`, width: `${flareSize}px`, height: `${flareSize}px`
+	} });
+	node.append(beam, flare);
+	const timing = { duration: 700, easing: "ease-out" };
+	beam.animate([
+		{ transform: "scale(0, 1)" },
+		{ transform: "scale(1, 1)", offset: .15 },
+		{ transform: "scale(1, 0)" }
+	], timing).onfinish = () => beam.remove();
+	flare.animate([
+		{ transform: "scale(0)" },
+		{ transform: "scale(1)", offset: .15 },
+		{ transform: "scale(0)" }
+	], timing).onfinish = () => flare.remove();
+	const sweep = () => {
+		if (!beam.isConnected) return;
+		const { a: reach, d: thickness } = new DOMMatrix(getComputedStyle(beam).transform);
+		if (thickness > .3) {
+			const matrix = dolphinMatrix(node);
+			const from = matrix.transformPoint({ x, y });
+			const to = matrix.transformPoint({ x: x + beam.offsetWidth * reach, y });
+			for (const target of liveDolphins) {
+				if (target !== shooter && beamHits(target, from, to)) explode(target);
+			}
+		}
+		requestAnimationFrame(sweep);
+	};
+	requestAnimationFrame(sweep);
 }
 
 function spawnOneDolphin(host, first) {
@@ -577,6 +727,9 @@ function spawnOneDolphin(host, first) {
 	const height = host.clientHeight;
 	const scale = width >= 600 && (first || Math.random() < .7) ? 2 : 1;
 	const sprite = dolphinSprite(scale);
+	const node = el("div", { class: "dolphin" }, sprite);
+	const dolphin = { node, scale };
+	node.addEventListener("pointerdown", () => fireLaser(dolphin));
 	const direction = Math.random() < .5 ? 1 : -1;
 	const start = height * (first ? .22 : Math.random());
 	const end = first ? start : height * Math.random();
@@ -591,10 +744,14 @@ function spawnOneDolphin(host, first) {
 		const tilt = Math.atan(slope) * .55;
 		return { transform: `translate3d(${x}px, ${y}px, 0) scaleX(${direction}) rotate(${tilt}rad)` };
 	});
-	host.appendChild(sprite);
+	host.appendChild(node);
+	liveDolphins.add(dolphin);
 	const duration = Math.max(6000, Math.hypot(distance, end - start, 2 * bend) * 7);
-	const animation = sprite.animate(frames, { duration, easing: "linear" });
-	animation.onfinish = () => sprite.remove();
+	dolphin.animation = node.animate(frames, { duration, easing: "linear" });
+	dolphin.animation.onfinish = () => {
+		node.remove();
+		liveDolphins.delete(dolphin);
+	};
 }
 
 const DOLPHIN_CAP = 23;
