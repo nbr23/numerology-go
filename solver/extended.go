@@ -1,6 +1,7 @@
 package solver
 
 import (
+	"math/bits"
 	"slices"
 	"strconv"
 )
@@ -50,7 +51,9 @@ func (s *search) tryTrees() bool {
 		return true
 	}
 	nums := slices.Clone(s.numbers)
-	slices.Sort(nums)
+	if !s.keepOrder {
+		slices.Sort(nums)
+	}
 	s.keyBuf = s.keyBuf[:0]
 	for _, n := range nums {
 		s.keyBuf = strconv.AppendInt(s.keyBuf, int64(n), 10)
@@ -75,19 +78,19 @@ func (s *search) tryTrees() bool {
 	}
 	stored := 0
 	for mask := 3; mask <= full; mask++ {
-		if mask&(mask-1) == 0 {
+		if mask&(mask-1) == 0 || s.keepOrder && !contiguous(mask) {
 			continue
 		}
 		top := mask == full
 		if !top {
 			sets[mask].index = make(map[int]int32)
 		}
-		for a := (mask - 1) & mask; a > 0; a = (a - 1) & mask {
+		for a := s.firstSplit(mask); a > 0; a = s.nextSplit(mask, a) {
 			b := mask ^ a
 			for _, l := range sets[a].items {
 				for _, r := range sets[b].items {
-					for i := range len(extendedOperators) {
-						op := extendedOperators[i]
+					for i := range len(s.treeOps) {
+						op := s.treeOps[i]
 						if (op == '+' || op == '*') && a > b {
 							continue
 						}
@@ -125,6 +128,28 @@ func (s *search) tryTrees() bool {
 		}
 	}
 	return true
+}
+
+func (s *search) firstSplit(mask int) int {
+	if s.keepOrder {
+		return mask & -mask
+	}
+	return (mask - 1) & mask
+}
+
+func (s *search) nextSplit(mask, a int) int {
+	if !s.keepOrder {
+		return (a - 1) & mask
+	}
+	if a = a<<1 | mask&-mask; a == mask {
+		return 0
+	}
+	return a
+}
+
+func contiguous(mask int) bool {
+	m := mask >> bits.TrailingZeros(uint(mask))
+	return m&(m+1) == 0
 }
 
 func combineScores(l, r entry, op byte) score {

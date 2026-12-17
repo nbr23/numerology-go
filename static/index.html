@@ -293,11 +293,8 @@
     position: absolute;
     left: 0;
     top: 0;
-    font-family: "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;
-    line-height: 1;
     user-select: none;
     will-change: transform;
-    filter: drop-shadow(0 0 6px rgba(180,220,255,.5));
   }
 
   @keyframes twinkle-a{
@@ -492,6 +489,47 @@
     display:block;
   }
 
+  .linkish{
+    font: inherit;
+    color: var(--blue);
+    text-decoration: underline;
+    background: none;
+    border: 0;
+    padding: 0;
+    cursor: pointer;
+  }
+  .linkish:hover{ color: var(--red-bright); }
+  .mode-toggle{ font-size: 14px; }
+  .mode-panel label{ cursor: pointer; }
+  .mode-panel{
+    margin: 8px auto 0;
+    max-width: 420px;
+    border: 2px dotted var(--maroon);
+    background: #fffce6;
+    padding: 4px 12px 10px;
+    font-size: 15px;
+  }
+  .mode-panel legend{
+    font: bold 12px var(--font-mono);
+    color: var(--red);
+    text-transform: uppercase;
+    letter-spacing: .08em;
+    padding: 0 4px;
+  }
+  .mode-panel > label{ display:block; margin-top: 4px; }
+  .mode-ops{
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    gap: 4px 12px;
+    font: bold 17px var(--font-mono);
+  }
+  .mode-lbl{
+    font-size: 12px;
+    color: var(--maroon);
+    letter-spacing: .05em;
+  }
+
   .reveal-row{
     text-align:center;
     margin-top: 10px;
@@ -584,6 +622,13 @@
     margin: 0 3px;
     color: #000;
     font-weight: bold;
+  }
+  .tok sub{ font-size: .55em; margin-left: 1px; }
+  .constraints-line{
+    text-align:center;
+    font: 12px var(--font-mono);
+    color: #cfe8cf;
+    margin-top: 6px;
   }
   .align-warn{
     text-align:center;
@@ -827,7 +872,27 @@
             <input id="target" name="target" class="sm" inputmode="numeric" maxlength="6" value="23" autocomplete="off" />
           </td>
         </tr>
+        <tr>
+          <td></td>
+          <td>
+            <button type="button" class="linkish mode-toggle" id="mode-toggle" aria-controls="mode-panel" aria-expanded="false">Advanced mode »</button>
+          </td>
+        </tr>
       </tbody></table>
+      <fieldset class="mode-panel" id="mode-panel" hidden>
+        <legend>constraints</legend>
+        <div class="mode-ops" role="group" aria-labelledby="mode-ops-lbl">
+          <span class="mode-lbl" id="mode-ops-lbl">OPERATORS:</span>
+          <label><input type="checkbox" data-op="+" checked /> +</label>
+          <label><input type="checkbox" data-op="-" checked /> −</label>
+          <label><input type="checkbox" data-op="*" checked /> ×</label>
+          <label><input type="checkbox" data-op="/" checked /> ÷</label>
+          <label><input type="checkbox" data-op="^" /> ^</label>
+        </div>
+        <label><input type="checkbox" id="opt-parens" /> parentheses allowed</label>
+        <label><input type="checkbox" id="opt-rearrange" checked /> digits may be rearranged</label>
+        <label><input type="checkbox" id="opt-letters" /> letters count (A=1 … I=9, J=1 …)</label>
+      </fieldset>
       <input type="hidden" name="format" value="text" />
       <div class="reveal-row">
         <span class="reveal-arrows">►►►</span>

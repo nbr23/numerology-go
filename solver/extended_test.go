@@ -147,6 +147,122 @@ func TestSolveExtendedUnsolvable(t *testing.T) {
 	}
 }
 
+func TestValidOperators(t *testing.T) {
+	for ops, want := range map[string]bool{"": false, "+": true, "+-*/^": true, "^^": true, "x": false, "+ ": false} {
+		if got := ValidOperators(ops); got != want {
+			t.Errorf("ValidOperators(%q) = %v, want %v", ops, got, want)
+		}
+	}
+	if _, _, err := SolveWith(context.Background(), []int{2, 3}, 5, Options{Operators: "%"}); err == nil {
+		t.Error("SolveWith accepted invalid operators")
+	}
+}
+
+func TestSolveWith(t *testing.T) {
+	tests := []struct {
+		digits []int
+		target int
+		opts   Options
+		want   string
+	}{
+		{[]int{2, 3, 4}, 24, Options{Operators: "*"}, "2*3*4"},
+		{[]int{2, 3}, 9, Options{Operators: "^"}, "3^2"},
+		{[]int{2, 3}, 9, Options{Operators: "^", Parens: true}, "3^2"},
+		{[]int{2, 3, 2}, 512, Options{Operators: "^", KeepOrder: true}, "2^3^2"},
+		{[]int{2, 3, 2}, 64, Options{Operators: "^", KeepOrder: true, Parens: true}, "(2^3)^2"},
+		{[]int{1, 9}, 91, Options{}, "91"},
+		{[]int{3, 3, 4}, 23, Options{Operators: "-^"}, "3^3-4"},
+	}
+	for _, tt := range tests {
+		got, ok, err := SolveWith(context.Background(), tt.digits, tt.target, tt.opts)
+		if !ok || err != nil {
+			t.Errorf("SolveWith(%v, %d, %+v): ok=%v err=%v", tt.digits, tt.target, tt.opts, ok, err)
+			continue
+		}
+		if got != tt.want {
+			t.Errorf("SolveWith(%v, %d, %+v) = %s, want %s", tt.digits, tt.target, tt.opts, got, tt.want)
+		}
+	}
+}
+
+func TestSolveWithUnsolvable(t *testing.T) {
+	tests := []struct {
+		digits []int
+		target int
+		opts   Options
+	}{
+		{[]int{1, 9}, 91, Options{KeepOrder: true}},
+		{[]int{2, 3}, 9, Options{Operators: "^", KeepOrder: true}},
+		{[]int{2, 3}, 9, Options{Operators: "^", KeepOrder: true, Parens: true}},
+		{[]int{3, 3, 4}, 23, Options{Operators: "+*^"}},
+	}
+	for _, tt := range tests {
+		if got, ok, err := SolveWith(context.Background(), tt.digits, tt.target, tt.opts); ok || err != nil {
+			t.Errorf("SolveWith(%v, %d, %+v) = %s, %v, %v", tt.digits, tt.target, tt.opts, got, ok, err)
+		}
+	}
+}
+
+func TestSolveWithRespectsOptions(t *testing.T) {
+	inputs := [][]int{
+		{1, 2, 3, 4, 5, 6},
+		{3, 1, 1, 2, 2, 0, 2, 6},
+		{9, 9, 9, 9, 9, 9},
+		{0, 3, 8, 9},
+		{2, 9, 0, 2, 2, 0, 2, 4},
+	}
+	optionSets := []Options{
+		{Operators: "+-"},
+		{Operators: "*/"},
+		{Operators: "+-*/^"},
+		{Operators: "+-*/", Parens: true},
+		{KeepOrder: true},
+		{Operators: "+-*/^", KeepOrder: true},
+		{Operators: "+-*/^", Parens: true, KeepOrder: true},
+	}
+	for _, digits := range inputs {
+		for _, opts := range optionSets {
+			for _, target := range []int{7, 23, 100} {
+				expr, ok, err := SolveWith(context.Background(), digits, target, opts)
+				if err != nil {
+					t.Fatalf("SolveWith(%v, %d, %+v): %v", digits, target, opts, err)
+				}
+				if !ok {
+					continue
+				}
+				if got, valid := evalExtended(expr); !valid || got != target {
+					t.Errorf("SolveWith(%v, %d, %+v) = %s evaluates to %d, %v", digits, target, opts, expr, got, valid)
+				}
+				allowed := canonicalOperators(opts.Operators)
+				if opts.Parens {
+					allowed += "()"
+				}
+				for _, c := range expr {
+					if (c < '0' || c > '9') && !strings.ContainsRune(allowed, c) {
+						t.Errorf("SolveWith(%v, %d, %+v) = %s uses %c", digits, target, opts, expr, c)
+					}
+				}
+				if opts.KeepOrder && !reflect.DeepEqual(digitsIn(expr), digits) {
+					t.Errorf("SolveWith(%v, %d, %+v) = %s reorders the digits", digits, target, opts, expr)
+				}
+				if used := sortedDigits(expr); !reflect.DeepEqual(used, sortedInts(digits)) {
+					t.Errorf("SolveWith(%v, %d, %+v) = %s uses digits %v", digits, target, opts, expr, used)
+				}
+			}
+		}
+	}
+}
+
+func digitsIn(expr string) []int {
+	var out []int
+	for _, c := range expr {
+		if c >= '0' && c <= '9' {
+			out = append(out, int(c-'0'))
+		}
+	}
+	return out
+}
+
 func countOps(expr string) int {
 	return strings.Count(expr, "+") + strings.Count(expr, "-") + strings.Count(expr, "*") + strings.Count(expr, "/") + strings.Count(expr, "^")
 }

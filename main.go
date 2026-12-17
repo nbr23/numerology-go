@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 	_ "time/tzdata"
+	"unicode"
 
 	"numerology/solver"
 )
@@ -39,6 +40,7 @@ var solveSlots = make(chan struct{}, runtime.GOMAXPROCS(0))
 
 type jsonResponse struct {
 	Input      string `json:"input"`
+	Digits     string `json:"digits"`
 	Target     int    `json:"target"`
 	Expression string `json:"expression"`
 	Result     int    `json:"result"`
@@ -143,9 +145,9 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid tz", http.StatusBadRequest)
 		return
 	}
-	extended, err := parseExtended(query.Get("extended"))
+	opts, letters, err := parseOptions(query)
 	if err != nil {
-		http.Error(w, "invalid extended", http.StatusBadRequest)
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 
@@ -187,7 +189,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	digits := filterDigits(input)
+	digits := filterDigits(input, letters)
 	if len(digits) == 0 {
 		http.NotFound(w, r)
 		return
@@ -198,7 +200,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	expression, found, err := solve(r.Context(), digits, target, extended)
+	expression, found, err := solve(r.Context(), digits, target, opts)
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, solver.ErrSearchLimit) {
 		http.Error(w, "search timed out", http.StatusServiceUnavailable)
 		return
@@ -211,10 +213,10 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeResponse(w, parseFormat(query.Get("format")), input, target, expression, userProvidedInput, loc)
+	writeResponse(w, parseFormat(query.Get("format")), input, digits, target, expression, userProvidedInput, loc)
 }
 
-func solve(ctx context.Context, digits []int, target int, extended bool) (string, bool, error) {
+func solve(ctx context.Context, digits []int, target int, opts solver.Options) (string, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, solveTimeout)
 	defer cancel()
 
@@ -225,17 +227,48 @@ func solve(ctx context.Context, digits []int, target int, extended bool) (string
 		return "", false, ctx.Err()
 	}
 
-	if extended {
-		return solver.SolveExtended(ctx, digits, target)
-	}
-	return solver.Solve(ctx, digits, target)
+	return solver.SolveWith(ctx, digits, target, opts)
 }
 
-func parseExtended(s string) (bool, error) {
-	if s == "" {
-		return false, nil
+func parseOptions(query url.Values) (solver.Options, bool, error) {
+	var opts solver.Options
+	extended, err := boolParam(query, "extended", false)
+	if err != nil {
+		return opts, false, err
 	}
-	return strconv.ParseBool(s)
+	if opts.Parens, err = boolParam(query, "parens", extended); err != nil {
+		return opts, false, err
+	}
+	rearrange, err := boolParam(query, "rearrange", true)
+	if err != nil {
+		return opts, false, err
+	}
+	opts.KeepOrder = !rearrange
+	letters, err := boolParam(query, "letters", false)
+	if err != nil {
+		return opts, false, err
+	}
+	// Query decoding turns a literal "+" into a space, so ops=+- arrives as " -".
+	opts.Operators = strings.ReplaceAll(query.Get("ops"), " ", "+")
+	if opts.Operators == "" && extended {
+		opts.Operators = "+-*/^"
+	}
+	if opts.Operators != "" && !solver.ValidOperators(opts.Operators) {
+		return opts, false, errors.New("invalid ops")
+	}
+	return opts, letters, nil
+}
+
+func boolParam(query url.Values, name string, fallback bool) (bool, error) {
+	s := query.Get(name)
+	if s == "" {
+		return fallback, nil
+	}
+	v, err := strconv.ParseBool(s)
+	if err != nil {
+		return false, errors.New("invalid " + name)
+	}
+	return v, nil
 }
 
 func parseFormat(s string) outputFormat {
@@ -256,7 +289,7 @@ func parseLocation(name string) (*time.Location, error) {
 	return time.LoadLocation(name)
 }
 
-func writeResponse(w http.ResponseWriter, format outputFormat, input string, target int, expression string, userProvidedInput bool, loc *time.Location) {
+func writeResponse(w http.ResponseWriter, format outputFormat, input string, digits []int, target int, expression string, userProvidedInput bool, loc *time.Location) {
 	if userProvidedInput {
 		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
 	} else {
@@ -267,6 +300,7 @@ func writeResponse(w http.ResponseWriter, format outputFormat, input string, tar
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(jsonResponse{
 			Input:      input,
+			Digits:     digitString(digits),
 			Target:     target,
 			Expression: expression,
 			Result:     target,
@@ -291,12 +325,22 @@ func secondsUntilMidnight(loc *time.Location) int {
 	return int(tomorrow.Sub(now).Seconds())
 }
 
-func filterDigits(s string) []int {
+func filterDigits(s string, letters bool) []int {
 	var digits []int
 	for _, c := range s {
 		if c >= '0' && c <= '9' {
 			digits = append(digits, int(c-'0'))
+		} else if l := unicode.ToLower(c); letters && l >= 'a' && l <= 'z' {
+			digits = append(digits, int(l-'a')%9+1)
 		}
 	}
 	return digits
+}
+
+func digitString(digits []int) string {
+	b := make([]byte, len(digits))
+	for i, d := range digits {
+		b[i] = byte('0' + d)
+	}
+	return string(b)
 }

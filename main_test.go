@@ -64,21 +64,26 @@ func TestFrontendRejectsInvalidPublicURL(t *testing.T) {
 
 func TestFilterDigits(t *testing.T) {
 	tests := []struct {
-		input string
-		want  []int
+		input   string
+		letters bool
+		want    []int
 	}{
-		{"123", []int{1, 2, 3}},
-		{"abc123def", []int{1, 2, 3}},
-		{"1a2b3c", []int{1, 2, 3}},
-		{"", []int(nil)},
-		{"abc", []int(nil)},
-		{"000", []int{0, 0, 0}},
-		{"12-34", []int{1, 2, 3, 4}},
-		{"(123)", []int{1, 2, 3}},
+		{"123", false, []int{1, 2, 3}},
+		{"abc123def", false, []int{1, 2, 3}},
+		{"1a2b3c", false, []int{1, 2, 3}},
+		{"", false, []int(nil)},
+		{"abc", false, []int(nil)},
+		{"000", false, []int{0, 0, 0}},
+		{"12-34", false, []int{1, 2, 3, 4}},
+		{"(123)", false, []int{1, 2, 3}},
+		{"abc", true, []int{1, 2, 3}},
+		{"IJRSZ", true, []int{9, 1, 9, 1, 8}},
+		{"Max 23!", true, []int{4, 1, 6, 2, 3}},
+		{"é-ß", true, []int(nil)},
 	}
 
 	for _, tt := range tests {
-		got := filterDigits(tt.input)
+		got := filterDigits(tt.input, tt.letters)
 		if len(got) != len(tt.want) {
 			t.Errorf("filterDigits(%q) = %v, want %v", tt.input, got, tt.want)
 			continue
@@ -122,6 +127,19 @@ func TestHandler(t *testing.T) {
 		{"flat cannot solve", "/api/23/334", http.StatusNotFound, false},
 		{"extended false", "/api/23/334?extended=false", http.StatusNotFound, false},
 		{"invalid extended", "/api/23/334?extended=maybe", http.StatusBadRequest, false},
+		{"ops with a power", "/api/23/334?ops=%2B-*/%5E", http.StatusOK, true},
+		{"ops with an unescaped plus", "/api/23/334?ops=+-^", http.StatusOK, true},
+		{"ops without the needed operator", "/api/23/334?ops=%2B*^", http.StatusNotFound, false},
+		{"invalid ops", "/api/23/334?ops=x", http.StatusBadRequest, false},
+		{"extended without parens", "/api/23/334?extended=1&parens=0", http.StatusOK, true},
+		{"parens without a power", "/api/23/334?parens=1", http.StatusNotFound, false},
+		{"invalid parens", "/api/23/334?parens=maybe", http.StatusBadRequest, false},
+		{"rearranged by default", "/api/91/19", http.StatusOK, true},
+		{"rearrange off keeps the order", "/api/91/19?rearrange=0", http.StatusNotFound, false},
+		{"invalid rearrange", "/api/91/19?rearrange=maybe", http.StatusBadRequest, false},
+		{"letters ignored by default", "/api/23/maxence", http.StatusNotFound, false},
+		{"letters counted", "/api/23/maxence?letters=1", http.StatusOK, true},
+		{"invalid letters", "/api/23/maxence?letters=maybe", http.StatusBadRequest, false},
 	}
 
 	for _, tt := range tests {
@@ -159,6 +177,21 @@ func TestHandlerResponseContent(t *testing.T) {
 	body := w.Body.String()
 	if body != "23" {
 		t.Errorf("expected body '23', got '%s'", body)
+	}
+}
+
+func TestHandlerJSONDigits(t *testing.T) {
+	req := httptest.NewRequest("GET", "/api/23/Maxence?letters=1&format=json", nil)
+	w := httptest.NewRecorder()
+
+	handler(w, req)
+
+	var got jsonResponse
+	if err := json.NewDecoder(w.Body).Decode(&got); err != nil {
+		t.Fatalf("decoding response: %v", err)
+	}
+	if got.Input != "Maxence" || got.Digits != "4165535" {
+		t.Errorf("input, digits = %q, %q, want %q, %q", got.Input, got.Digits, "Maxence", "4165535")
 	}
 }
 

@@ -135,6 +135,39 @@ func TestEvaluate(t *testing.T) {
 		if ok && got != tt.want {
 			t.Errorf("evaluate(%v, %s) = %d, want %d", tt.numbers, tt.ops, got, tt.want)
 		}
+		if pgot, pok := evaluateWithPowers(tt.numbers, []byte(tt.ops)); pok != ok || pgot != got {
+			t.Errorf("evaluateWithPowers(%v, %s) = %d, %v, want %d, %v", tt.numbers, tt.ops, pgot, pok, got, ok)
+		}
+	}
+}
+
+func TestEvaluateWithPowers(t *testing.T) {
+	tests := []struct {
+		numbers []int
+		ops     string
+		want    int
+		wantOk  bool
+	}{
+		{[]int{2, 3, 2}, "^^", 512, true},
+		{[]int{2, 3, 4}, "^+", 12, true},
+		{[]int{2, 3, 4}, "*^", 162, true},
+		{[]int{2, 3, 2}, "^*", 16, true},
+		{[]int{10, 2, 3}, "-^", 2, true},
+		{[]int{64, 2, 3}, "/^", 8, true},
+		{[]int{5}, "", 5, true},
+		{[]int{0, 0}, "^", 0, false},
+		{[]int{2, 99}, "^", 0, false},
+		{[]int{99, 9, 9}, "^*", 0, false},
+	}
+
+	for _, tt := range tests {
+		got, ok := evaluateWithPowers(tt.numbers, []byte(tt.ops))
+		if ok != tt.wantOk {
+			t.Errorf("evaluateWithPowers(%v, %s) ok = %v, want %v", tt.numbers, tt.ops, ok, tt.wantOk)
+		}
+		if ok && got != tt.want {
+			t.Errorf("evaluateWithPowers(%v, %s) = %d, want %d", tt.numbers, tt.ops, got, tt.want)
+		}
 	}
 }
 
@@ -308,6 +341,7 @@ func TestSolveCancelledWithinSingleGrouping(t *testing.T) {
 	s := &search{
 		ctx:     ctx,
 		target:  -999999999,
+		flatOps: operators,
 		numbers: []int{1, 2, 3, 4, 5, 6, 7, 8, 9, 1, 2, 3},
 		ops:     make([]byte, 0, 12),
 		opIdx:   make([]int, 12),
@@ -415,6 +449,7 @@ func bruteForceHasLevel(digits []int, target, maxOps int) bool {
 				ctx:      context.Background(),
 				target:   target,
 				maxGroup: refinedMaxGroup,
+				flatOps:  operators,
 				numbers:  make([]int, 0, len(digits)),
 				ops:      make([]byte, 0, len(digits)),
 				opIdx:    make([]int, len(digits)),

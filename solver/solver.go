@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -26,6 +26,37 @@ const operators = "+-*/"
 const extendedOperators = operators + "^"
 
 var ErrSearchLimit = errors.New("search limit reached")
+
+type Options struct {
+	Operators string
+	Parens    bool
+	KeepOrder bool
+}
+
+func ValidOperators(ops string) bool {
+	if ops == "" {
+		return false
+	}
+	for i := range len(ops) {
+		if strings.IndexByte(extendedOperators, ops[i]) < 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func canonicalOperators(ops string) string {
+	if ops == "" {
+		return operators
+	}
+	var b strings.Builder
+	for i := range len(extendedOperators) {
+		if strings.IndexByte(ops, extendedOperators[i]) >= 0 {
+			b.WriteByte(extendedOperators[i])
+		}
+	}
+	return b.String()
+}
 
 func formatFlat(numbers []int, ops []byte) string {
 	var b strings.Builder
@@ -84,6 +115,10 @@ type search struct {
 	ctx        context.Context
 	target     int
 	extended   bool
+	keepOrder  bool
+	flatOps    string
+	flatPowers bool
+	treeOps    string
 	maxGroup   int
 	budget     int
 	evals      int
@@ -101,42 +136,56 @@ type search struct {
 }
 
 func Solve(ctx context.Context, digits []int, target int) (string, bool, error) {
-	return solve(ctx, digits, target, false)
+	return SolveWith(ctx, digits, target, Options{})
 }
 
 func SolveExtended(ctx context.Context, digits []int, target int) (string, bool, error) {
-	return solve(ctx, digits, target, true)
+	return SolveWith(ctx, digits, target, Options{Operators: extendedOperators, Parens: true})
 }
 
-func solve(ctx context.Context, digits []int, target int, extended bool) (string, bool, error) {
+func SolveWith(ctx context.Context, digits []int, target int, opts Options) (string, bool, error) {
 	if len(digits) > MaxDigits {
 		return "", false, fmt.Errorf("too many digits: %d, max %d", len(digits), MaxDigits)
+	}
+	if opts.Operators != "" && !ValidOperators(opts.Operators) {
+		return "", false, fmt.Errorf("invalid operators: %q", opts.Operators)
 	}
 	if len(digits) == 0 {
 		return "", false, nil
 	}
-	sorted := make([]int, len(digits))
-	copy(sorted, digits)
-	sort.Ints(sorted)
+	ordered := slices.Clone(digits)
+	if !opts.KeepOrder {
+		slices.Sort(ordered)
+	}
 
+	allowed := canonicalOperators(opts.Operators)
 	s := &search{
-		ctx:     ctx,
-		target:  target,
-		numbers: make([]int, 0, len(digits)),
-		ops:     make([]byte, 0, len(digits)),
-		opIdx:   make([]int, len(digits)),
+		ctx:       ctx,
+		target:    target,
+		keepOrder: opts.KeepOrder,
+		flatOps:   allowed,
+		treeOps:   allowed,
+		numbers:   make([]int, 0, len(digits)),
+		ops:       make([]byte, 0, len(digits)),
+		opIdx:     make([]int, len(digits)),
 	}
-	s.scanLevel(sorted, 0)
-	if s.err != nil {
-		return "", false, s.err
+	if opts.Parens {
+		s.flatOps = strings.ReplaceAll(allowed, "^", "")
 	}
-	if s.found {
-		s.refine(sorted)
+	s.flatPowers = strings.IndexByte(s.flatOps, '^') >= 0
+	if s.flatOps != "" {
+		s.scanLevel(ordered, 0)
+		if s.err != nil {
+			return "", false, s.err
+		}
+		if s.found {
+			s.refine(ordered)
+		}
 	}
-	if extended {
+	if opts.Parens {
 		s.extended = true
 		s.stopped = false
-		s.refine(sorted)
+		s.refine(ordered)
 	}
 	if s.found {
 		return s.bestExpr, true, nil
@@ -177,14 +226,13 @@ func (s *search) refineWithinCap(sorted []int) {
 	}
 }
 
-func (s *search) scanLevel(sorted []int, parts int) {
-	perm := make([]int, len(sorted))
-	copy(perm, sorted)
+func (s *search) scanLevel(digits []int, parts int) {
+	perm := slices.Clone(digits)
 	for {
 		if !s.tick() || !s.groupings(perm, parts) {
 			return
 		}
-		if !nextPermutation(perm) {
+		if s.keepOrder || !nextPermutation(perm) {
 			return
 		}
 	}
@@ -240,13 +288,13 @@ func (s *search) tryOps() bool {
 	s.ops = s.ops[:numOps]
 	for i := range numOps {
 		s.opIdx[i] = 0
-		s.ops[i] = operators[0]
+		s.ops[i] = s.flatOps[0]
 	}
 	for {
 		if !s.tick() {
 			return false
 		}
-		if val, ok := evaluate(s.numbers, s.ops); ok && val == s.target {
+		if val, ok := s.evaluate(); ok && val == s.target {
 			if s.offer(scoreOf(s.ops), widestOf(s.numbers), func() string { return formatFlat(s.numbers, s.ops) }) {
 				return false
 			}
@@ -254,17 +302,24 @@ func (s *search) tryOps() bool {
 		i := 0
 		for ; i < numOps; i++ {
 			s.opIdx[i]++
-			if s.opIdx[i] < len(operators) {
-				s.ops[i] = operators[s.opIdx[i]]
+			if s.opIdx[i] < len(s.flatOps) {
+				s.ops[i] = s.flatOps[s.opIdx[i]]
 				break
 			}
 			s.opIdx[i] = 0
-			s.ops[i] = operators[0]
+			s.ops[i] = s.flatOps[0]
 		}
 		if i == numOps {
 			return true
 		}
 	}
+}
+
+func (s *search) evaluate() (int, bool) {
+	if s.flatPowers {
+		return evaluateWithPowers(s.numbers, s.ops)
+	}
+	return evaluate(s.numbers, s.ops)
 }
 
 func (s *search) tick() bool {
@@ -324,6 +379,40 @@ func evaluate(numbers []int, ops []byte) (int, bool) {
 			sum += sign * term
 			sign, term = -1, n
 		}
+	}
+	return sum + sign*term, true
+}
+
+func evaluateWithPowers(numbers []int, ops []byte) (int, bool) {
+	sum, sign, term := 0, 1, 0
+	pending := byte('+')
+	for i := 0; i < len(numbers); i++ {
+		j := i
+		for j < len(ops) && ops[j] == '^' {
+			j++
+		}
+		factor := numbers[j]
+		for k := j - 1; k >= i; k-- {
+			var ok bool
+			if factor, ok = power(numbers[k], factor); !ok {
+				return 0, false
+			}
+		}
+		switch pending {
+		case '+':
+			sum, sign, term = sum+sign*term, 1, factor
+		case '-':
+			sum, sign, term = sum+sign*term, -1, factor
+		default:
+			var ok bool
+			if term, ok = applyExtended(term, pending, factor); !ok {
+				return 0, false
+			}
+		}
+		if j < len(ops) {
+			pending = ops[j]
+		}
+		i = j
 	}
 	return sum + sign*term, true
 }

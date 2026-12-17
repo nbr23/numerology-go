@@ -1,5 +1,9 @@
 const HISTORY_KEY = "numerology.history.v1";
 const HISTORY_CAP = 50;
+const MODE_KEY = "numerology.mode.v1";
+const ALL_OPS = "+-*/^";
+const DEFAULT_MODE = { on: false, ops: "+-*/", parens: false, rearrange: true, letters: false };
+const OP_GLYPHS = { "+": "+", "-": "−", "*": "×", "/": "÷", "^": "^" };
 const DEFAULT_API_BASE = new URL("api", document.currentScript?.src || new URL("./", location.href)).pathname;
 
 const GROUP_VARS = [
@@ -66,10 +70,121 @@ function stripNonDigits(s) {
 	return (s || "").replace(/\D+/g, "");
 }
 
-function buildShareUrl(input, target) {
+function cleanInput(s, letters) {
+	if (!letters) return stripNonDigits(s);
+	return (s || "").normalize("NFD").replace(/[^A-Za-z0-9]+/g, "");
+}
+
+function canonicalOps(s) {
+	return [...ALL_OPS].filter(c => s.includes(c)).join("");
+}
+
+function loadMode() {
+	try {
+		const v = JSON.parse(localStorage.getItem(MODE_KEY));
+		return { ...DEFAULT_MODE, ...(v && typeof v === "object" ? v : {}) };
+	} catch (_) { return { ...DEFAULT_MODE }; }
+}
+function saveMode(m) {
+	try { localStorage.setItem(MODE_KEY, JSON.stringify(m)); } catch (_) { }
+}
+
+function modeFromParams(params, fallback) {
+	if (!["ops", "parens", "rearrange", "letters"].some(k => params.has(k))) return fallback;
+	const flag = (k, d) => params.has(k) ? ["1", "t", "true"].includes(params.get(k).toLowerCase()) : d;
+	return {
+		on: true,
+		ops: canonicalOps((params.get("ops") || "").replace(/ /g, "+")) || DEFAULT_MODE.ops,
+		parens: flag("parens", DEFAULT_MODE.parens),
+		rearrange: flag("rearrange", DEFAULT_MODE.rearrange),
+		letters: flag("letters", DEFAULT_MODE.letters),
+	};
+}
+
+function modeQuery(m) {
+	const q = new URLSearchParams();
+	if (!m.on) return q;
+	if (m.ops !== DEFAULT_MODE.ops) q.set("ops", m.ops);
+	if (m.parens) q.set("parens", "1");
+	if (!m.rearrange) q.set("rearrange", "0");
+	if (m.letters) q.set("letters", "1");
+	return q;
+}
+
+function describeConstraints(m) {
+	if (!m.on) return "";
+	const parts = [];
+	if (m.ops !== DEFAULT_MODE.ops) parts.push(`only ${[...m.ops].map(c => OP_GLYPHS[c]).join(" ")}`);
+	if (m.parens) parts.push("parentheses");
+	if (!m.rearrange) parts.push("digits in order");
+	if (m.letters) parts.push("letters counted");
+	return parts.length ? `constraints: ${parts.join(" · ")}` : "";
+}
+
+function relaxations(mode) {
+	const m = mode.on ? mode : DEFAULT_MODE;
+	const out = [];
+	const missing = [...ALL_OPS].filter(c => !m.ops.includes(c));
+	if (missing.length) out.push({ label: `allowing ${missing.map(c => OP_GLYPHS[c]).join(" ")}`, change: { ops: ALL_OPS } });
+	if (!m.parens) out.push({ label: "allowing parentheses", change: { parens: true } });
+	if (!m.rearrange) out.push({ label: "rearranging the digits", change: { rearrange: true } });
+	return out;
+}
+
+function explainFailure(e, mode, rawInput) {
+	const tips = relaxations(mode);
+	if (e.noDigits && /[A-Za-z]/.test(rawInput) && !(mode.on && mode.letters)) {
+		return { title: "NO DIGITS TO CRUNCH.", tips: [{ label: "counting the letters", change: { letters: true } }] };
+	}
+	if (e.invalid) return { title: "CHECK YOUR INPUT.", message: e.message };
+	switch (e.status) {
+		case 404:
+			return { title: "NO PROOF FOUND FOR THESE DIGITS.", tips: tips.length ? tips : ["different digits", "another target"] };
+		case 503:
+			return { title: "SEARCH TIMED OUT.", tips: ["fewer digits", ...tips] };
+		case 400:
+			return { title: "REQUEST REJECTED.", message: e.message };
+	}
+	return { title: "REQUEST FAILED.", message: e.message || String(e) };
+}
+
+function invalidInput(message, extra) {
+	return Object.assign(new Error(message), { invalid: true }, extra);
+}
+
+function relax(change) {
+	if (state.busy) return;
+	const base = state.mode.on ? state.mode : DEFAULT_MODE;
+	state.mode = { ...base, ...change, on: true };
+	applyModeControls(state.mode);
+	saveMode(state.mode);
+	submit();
+}
+
+function readModeControls() {
+	return {
+		ops: [...document.querySelectorAll("#mode-panel input[data-op]:checked")].map(i => i.dataset.op).join(""),
+		parens: $("#opt-parens").checked,
+		rearrange: $("#opt-rearrange").checked,
+		letters: $("#opt-letters").checked,
+	};
+}
+
+function applyModeControls(m) {
+	$("#mode-toggle").textContent = m.on ? "« Basic mode" : "Advanced mode »";
+	$("#mode-toggle").setAttribute("aria-expanded", String(m.on));
+	for (const i of document.querySelectorAll("#mode-panel input[data-op]")) i.checked = m.ops.includes(i.dataset.op);
+	$("#opt-parens").checked = m.parens;
+	$("#opt-rearrange").checked = m.rearrange;
+	$("#opt-letters").checked = m.letters;
+	$("#mode-panel").hidden = !m.on;
+}
+
+function buildShareUrl(r) {
 	const url = new URL(location.pathname, location.origin);
-	url.searchParams.set("target", target);
-	url.searchParams.set("digits", input);
+	url.searchParams.set("target", r.target);
+	url.searchParams.set("digits", r.input);
+	for (const [k, v] of modeQuery(r.mode)) url.searchParams.set(k, v);
 	return url.toString();
 }
 
@@ -104,7 +219,7 @@ async function copyEquation(r, btn) {
 }
 
 async function shareResult(r, btn) {
-	const url = buildShareUrl(r.input, r.target);
+	const url = buildShareUrl(r);
 	if (navigator.share) {
 		try {
 			await navigator.share({ title: "Numerology Proof", text: `${r.expression} = ${r.value}`, url });
@@ -121,8 +236,9 @@ async function shareResult(r, btn) {
 	}
 }
 
-async function callNumerology({ baseUrl, target, input }) {
-	const url = `${baseUrl.replace(/\/+$/, "")}/${encodeURIComponent(target)}/${encodeURIComponent(input)}?format=json`;
+async function callNumerology({ baseUrl, target, input, query }) {
+	const extra = query.toString();
+	const url = `${baseUrl.replace(/\/+$/, "")}/${encodeURIComponent(target)}/${encodeURIComponent(input)}?format=json${extra ? `&${extra}` : ""}`;
 	let res;
 	try {
 		res = await fetch(url, { method: "GET", headers: { Accept: "application/json" } });
@@ -131,11 +247,8 @@ async function callNumerology({ baseUrl, target, input }) {
 	}
 	if (!res.ok) {
 		let detail = "";
-		try { detail = await res.text(); } catch (_) { }
-		if (res.status === 404) throw new Error(`NO PROOF FOUND FOR THESE DIGITS. ${detail || ""}`.trim());
-		if (res.status === 400) throw new Error(`BAD REQUEST. ${detail || ""}`.trim());
-		if (res.status === 503) throw new Error("SEARCH TIMED OUT. TRY FEWER DIGITS.");
-		throw new Error(`UNEXPECTED STATUS ${res.status}. ${detail || ""}`.trim());
+		try { detail = (await res.text()).trim(); } catch (_) { }
+		throw Object.assign(new Error(detail || `UNEXPECTED STATUS ${res.status}.`), { status: res.status });
 	}
 	return await res.json();
 }
@@ -198,6 +311,7 @@ function buildResultColoring(tokens, input) {
 
 const state = {
 	history: loadHistory(),
+	mode: { ...DEFAULT_MODE },
 	result: null,
 	error: null,
 	busy: false,
@@ -230,11 +344,23 @@ function renderError() {
 	const slot = $("#error-slot");
 	clear(slot);
 	if (!state.error) return;
+	const { title, message, tips } = state.error;
 	const card = el("div", { class: "card error", role: "alert" },
-		el("p", { class: "err-title" }, "REQUEST FAILED. TRY DIFFERENT DIGITS."),
-		el("div", { class: "err-msg" }, state.error),
+		el("p", { class: "err-title" }, title),
+		message ? el("div", { class: "err-msg" }, message) : null,
+		tips?.length ? tipLine(tips) : null,
 	);
 	slot.appendChild(card);
+}
+
+function tipLine(tips) {
+	const line = el("div", { class: "err-msg" }, "Try ");
+	tips.forEach((t, i) => {
+		if (i > 0) line.append(i === tips.length - 1 ? " or " : ", ");
+		line.append(typeof t === "string" ? t : el("button", { type: "button", class: "linkish", onclick: () => relax(t.change) }, t.label));
+	});
+	line.append(".");
+	return line;
 }
 
 function renderResult() {
@@ -242,7 +368,7 @@ function renderResult() {
 	clear(slot);
 	if (!state.result) return;
 	const r = state.result;
-	const { input, value, tokens, perCharGroup, aligned } = r;
+	const { input, digits, value, tokens, perCharGroup, aligned } = r;
 
 	const inputLine = el("div", { class: "res-line input-line", "aria-label": "input digits, colored" },
 		el("span", { class: "lbl" }, "INPUT »"),
@@ -251,7 +377,8 @@ function renderResult() {
 	for (let i = 0; i < chars.length; i++) {
 		const g = perCharGroup ? perCharGroup[i] : i;
 		const { fg, bg } = groupColor(g ?? 0);
-		inputLine.appendChild(el("span", { class: "tok", style: { color: fg, background: bg } }, chars[i]));
+		const sub = /[A-Za-z]/.test(chars[i]) && digits ? el("sub", null, digits[i]) : null;
+		inputLine.appendChild(el("span", { class: "tok", style: { color: fg, background: bg } }, chars[i], sub));
 	}
 
 	const exprLine = el("div", { class: "res-line", "aria-label": "expression" },
@@ -285,6 +412,9 @@ function renderResult() {
 		exprLine,
 		eqLine,
 	);
+
+	const constraints = describeConstraints(r.mode);
+	if (constraints) card.appendChild(el("div", { class: "constraints-line" }, constraints));
 
 	if (!aligned) {
 		card.appendChild(el("div", { class: "align-warn" }, "(digit alignment imperfect — coloring by position.)"));
@@ -329,7 +459,8 @@ function renderBook() {
 
 async function submit() {
 	const rawInput = $("#digits").value;
-	const input = stripNonDigits(rawInput);
+	const mode = { ...state.mode };
+	const input = cleanInput(rawInput, mode.on && mode.letters);
 	const targetRaw = $("#target").value;
 	state.error = null;
 	state.busy = true;
@@ -338,13 +469,17 @@ async function submit() {
 	renderError();
 	try {
 		const trgNum = parseInt(targetRaw, 10);
-		if (Number.isNaN(trgNum)) throw new Error("TARGET MUST BE AN INTEGER.");
-		if (!input || input.length === 0) throw new Error("DIGITS FIELD IS EMPTY.");
-		const data = await callNumerology({ baseUrl: state.apiBase, target: trgNum, input });
+		if (Number.isNaN(trgNum)) throw invalidInput("TARGET MUST BE AN INTEGER.");
+		if (!input || input.length === 0) throw invalidInput("DIGITS FIELD IS EMPTY.", { noDigits: true });
+		if (mode.on && !mode.ops) throw invalidInput("PICK AT LEAST ONE OPERATOR.");
+		const data = await callNumerology({ baseUrl: state.apiBase, target: trgNum, input, query: modeQuery(mode) });
 		const tokens = tokenizeExpression(data.expression || "");
-		const colored = buildResultColoring(tokens, data.input || input);
+		const digits = data.digits || data.input || input;
+		const colored = buildResultColoring(tokens, digits);
 		const r = {
 			input: data.input || input,
+			digits,
+			mode,
 			target: data.target ?? trgNum,
 			expression: data.expression,
 			value: data.result,
@@ -367,7 +502,7 @@ async function submit() {
 		renderResult();
 		renderBook();
 	} catch (e) {
-		state.error = e.message || String(e);
+		state.error = explainFailure(e, mode, rawInput);
 		state.result = null;
 		renderError();
 		renderResult();
@@ -400,49 +535,66 @@ function renderVisitorCounter() {
 
 function rand(min, max) { return min + Math.random() * (max - min); }
 
-function spawnOneDolphin(host) {
-	const vw = window.innerWidth;
-	const vh = window.innerHeight;
-	const size = rand(28, 56);
-	const offscreen = size * 3;
+function dolphinSprite(scale) {
+	const rows = [
+		"............kkkk",
+		".............kaakk",
+		"..............kabckkkkkkk",
+		".............kkacccwaaaakk",
+		"...........kkawwwwwaaaaaaakk",
+		".........kkawwaaaaaaaabbbbbak",
+		"........kawaaaaaabbbbbbbkbbak",
+		".......kaaaaabbbbbbbbbbbbbbbackkk",
+		"......kaabbbbbbcccbbccwwccccaaaaak",
+		".....kabbcccccbbcccwwwwwwwwwwwwwk",
+		"....kabcccwwkcbbckwwwwwwkkkkkkkk",
+		"....kbcwwkk.kcbckkkkkkkk",
+		"...kbcwkk..kcbck",
+		"...kbwk...kccck",
+		"..kcbk....kkkk",
+		"..kbck",
+		".kbbakk",
+		"kabkbbakk",
+		"kbk.kkbbak",
+		"kk....kkkk"
+	];
+	const palette = { k: "#030944", c: "#3155ac", b: "#4c91dc", a: "#91deff", w: "#e0ffff" };
+	const canvas = document.createElement("canvas");
+	canvas.className = "dolphin";
+	canvas.width = Math.max(...rows.map(row => row.length)) * scale;
+	canvas.height = rows.length * scale;
+	const ctx = canvas.getContext("2d");
+	rows.forEach((row, y) => [...row].forEach((pixel, x) => {
+		if (pixel === ".") return;
+		ctx.fillStyle = palette[pixel];
+		ctx.fillRect(x * scale, y * scale, scale, scale);
+	}));
+	return canvas;
+}
 
-	function pointOnEdge(edge) {
-		switch (edge) {
-			case "left": return { x: -offscreen, y: rand(-0.1 * vh, 1.0 * vh) };
-			case "right": return { x: vw + offscreen, y: rand(-0.1 * vh, 1.0 * vh) };
-			case "top": return { x: rand(-0.1 * vw, 1.0 * vw), y: -offscreen };
-			case "bottom": return { x: rand(-0.1 * vw, 1.0 * vw), y: vh + offscreen };
-		}
-	}
-	const edges = ["left", "right", "top", "bottom"];
-	const startEdge = edges[Math.floor(Math.random() * edges.length)];
-	const exitCandidates = edges.filter(e => e !== startEdge);
-	const endEdge = exitCandidates[Math.floor(Math.random() * exitCandidates.length)];
-	const { x: startX, y: startY } = pointOnEdge(startEdge);
-	const { x: endX, y: endY } = pointOnEdge(endEdge);
-	const duration = rand(5500, 11000);
-
-	const travelAngleDeg = Math.atan2(endY - startY, endX - startX) * 180 / Math.PI;
-	const rightward = endX >= startX;
-	const tiltDeg = rightward ? travelAngleDeg : travelAngleDeg - 180;
-	const flip = rightward ? -1 : 1;
-
-	const d = document.createElement("div");
-	d.className = "dolphin";
-	d.textContent = "🐬";
-	d.style.fontSize = `${size}px`;
-	const transform = (x, y) => `translate(${x}px, ${y}px) rotate(${tiltDeg}deg) scaleX(${flip})`;
-	d.style.transform = transform(startX, startY);
-	host.appendChild(d);
-
-	const anim = d.animate(
-		[
-			{ transform: transform(startX, startY) },
-			{ transform: transform(endX, endY) },
-		],
-		{ duration, easing: "linear", fill: "forwards" }
-	);
-	anim.onfinish = () => d.remove();
+function spawnOneDolphin(host, first) {
+	const width = host.clientWidth;
+	const height = host.clientHeight;
+	const scale = width >= 600 && (first || Math.random() < .7) ? 2 : 1;
+	const sprite = dolphinSprite(scale);
+	const direction = Math.random() < .5 ? 1 : -1;
+	const start = height * (first ? .22 : Math.random());
+	const end = first ? start : height * Math.random();
+	const peak = first ? 8 : height * Math.random();
+	const bend = (start + end) / 2 - peak;
+	const distance = width + sprite.width;
+	const frames = Array.from({ length: 33 }, (_, i) => {
+		const t = i / 32;
+		const x = (direction === 1 ? t : 1 - t) * distance - sprite.width;
+		const y = start + (end - start) * t - 4 * t * (1 - t) * bend;
+		const slope = (end - start + 4 * (2 * t - 1) * bend) / distance;
+		const tilt = Math.atan(slope) * .55;
+		return { transform: `translate3d(${x}px, ${y}px, 0) scaleX(${direction}) rotate(${tilt}rad)` };
+	});
+	host.appendChild(sprite);
+	const duration = Math.max(6000, Math.hypot(distance, end - start, 2 * bend) * 7);
+	const animation = sprite.animate(frames, { duration, easing: "linear" });
+	animation.onfinish = () => sprite.remove();
 }
 
 const DOLPHIN_CAP = 23;
@@ -452,8 +604,9 @@ function spawnDolphin() {
 	const host = document.getElementById("dolphins");
 	if (!host) return;
 	dolphinsPerSpawn = Math.min(dolphinsPerSpawn + 1, DOLPHIN_CAP);
+	const first = dolphinsPerSpawn === 1;
 	for (let i = 0; i < dolphinsPerSpawn; i++) {
-		setTimeout(() => spawnOneDolphin(host), i * rand(80, 260));
+		setTimeout(() => spawnOneDolphin(host, first), i * rand(80, 260));
 	}
 }
 
@@ -471,6 +624,18 @@ document.addEventListener("DOMContentLoaded", () => {
 
 	$("#digits").value = params.has("digits") ? params.get("digits") : defaultDateString();
 	if (params.has("target")) $("#target").value = params.get("target");
+
+	state.mode = modeFromParams(params, loadMode());
+	applyModeControls(state.mode);
+	$("#mode-toggle").addEventListener("click", () => {
+		state.mode = { ...readModeControls(), on: !state.mode.on };
+		applyModeControls(state.mode);
+		saveMode(state.mode);
+	});
+	$("#mode-panel").addEventListener("change", () => {
+		state.mode = { ...readModeControls(), on: state.mode.on };
+		saveMode(state.mode);
+	});
 
 	renderBook();
 	renderVisitorCounter();
